@@ -93,7 +93,7 @@ class GeminiService {
     const modelName = this.config.model || 'gemini-2.5-flash';
     const sysPrompt = systemInstruction || this.config.customPrompt || undefined;
 
-    // 1. Try official @google/generative-ai SDK
+    // 1. Try official @google/generative-ai SDK with timeout
     try {
       const genAI = this.getGenAI();
       if (genAI) {
@@ -106,16 +106,22 @@ class GeminiService {
           }
         });
 
-        const result = await model.generateContent(prompt);
-        const response = await result.response;
-        const text = response.text();
+        // 8 second timeout so it never hangs background tasks
+        const timeoutPromise = new Promise((_, reject) => setTimeout(() => reject(new Error('Gemini SDK timeout')), 8000));
+        const callPromise = (async () => {
+          const result = await model.generateContent(prompt);
+          const response = await result.response;
+          return response.text();
+        })();
+
+        const text = await Promise.race([callPromise, timeoutPromise]);
         if (text) return text.trim();
       }
     } catch (sdkErr) {
       console.warn('[GeminiService] SDK call warning, falling back to direct REST API:', sdkErr.message);
     }
 
-    // 2. Direct REST Fallback
+    // 2. Direct REST Fallback with timeout
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${apiKey}`;
     const contents = [{ role: 'user', parts: [{ text: prompt }] }];
     const body = {
@@ -130,11 +136,15 @@ class GeminiService {
       body.systemInstruction = { parts: [{ text: sysPrompt }] };
     }
 
+    const controller = new AbortController();
+    const restTimeout = setTimeout(() => controller.abort(), 8000);
+
     const response = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body)
-    });
+      body: JSON.stringify(body),
+      signal: controller.signal
+    }).finally(() => clearTimeout(restTimeout));
 
     if (!response.ok) {
       const errJson = await response.json().catch(() => ({}));

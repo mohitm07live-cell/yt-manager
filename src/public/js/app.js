@@ -28,6 +28,7 @@ const pageSubtitle = document.getElementById('pageSubtitle');
 // Tab Configuration Titles
 const tabMeta = {
   overview: { title: 'Dashboard Overview', subtitle: 'Live metrics, stream status, and quick bot controls' },
+  'comment-responder': { title: 'Auto Comment AI Responder', subtitle: 'Automated Free Fire & Hinglish AI replies to all channel video comments' },
   analytics: { title: 'Channel Analytics & Growth Suite', subtitle: 'Deep performance metrics, video engagement, milestone roadmap, and live insights' },
   commands: { title: 'Custom Commands', subtitle: 'Manage custom chat commands like !discord, !socials, !rules' },
   timers: { title: 'Scheduled Timers', subtitle: 'Automate recurring messages and announcements in chat' },
@@ -71,6 +72,11 @@ function switchTab(tabId) {
   if (tabMeta[tabId]) {
     pageTitle.textContent = tabMeta[tabId].title;
     pageSubtitle.textContent = tabMeta[tabId].subtitle;
+  }
+
+  if (tabId === 'comment-responder') {
+    fetchCommentResponderConfig();
+    fetchCommentResponderLogs();
   }
 }
 
@@ -5180,6 +5186,8 @@ window.addEventListener('DOMContentLoaded', async () => {
     fetchQuotaInfo(),
     fetchAnalyticsData(),
     fetchGeminiConfig(),
+    fetchCommentResponderConfig(),
+    fetchCommentResponderLogs(),
     fetchDownloadedFiles(),
     fetchMultiStreamConfig(),
     fetchTtsHistory()
@@ -6032,3 +6040,148 @@ function initShortsSyncModule() {
   loadSettingsAndChannel();
   loadHistory();
 }
+
+// -------------------------------------------------------------
+// Auto Comment AI Responder Frontend Logic
+// -------------------------------------------------------------
+async function fetchCommentResponderConfig() {
+  try {
+    const res = await fetch('/api/comment-responder/config');
+    if (!res.ok) return;
+    const data = await res.json();
+    
+    const crEnabledToggle = document.getElementById('crEnabledToggle');
+    const crIntervalInput = document.getElementById('crIntervalInput');
+    const crDailyLimitInput = document.getElementById('crDailyLimitInput');
+    const crStreamerNameInput = document.getElementById('crStreamerNameInput');
+    const crGuildNameInput = document.getElementById('crGuildNameInput');
+    const crTotalReplied = document.getElementById('crTotalReplied');
+    const crTodayCount = document.getElementById('crTodayCount');
+    const crDailyLimitText = document.getElementById('crDailyLimitText');
+    const crLastScan = document.getElementById('crLastScan');
+
+    if (crEnabledToggle) crEnabledToggle.checked = !!data.enabled;
+    if (crIntervalInput) crIntervalInput.value = data.checkIntervalMinutes || 5;
+    if (crDailyLimitInput) crDailyLimitInput.value = data.dailyLimit || 40;
+    if (crStreamerNameInput) crStreamerNameInput.value = data.streamerName || 'MOHIT-M07';
+    if (crGuildNameInput) crGuildNameInput.value = data.guildName || 'MOHIT ARMY';
+
+    if (data.stats) {
+      if (crTotalReplied) crTotalReplied.textContent = data.stats.totalReplied || 0;
+      if (crTodayCount) crTodayCount.innerHTML = `${data.stats.todayCount || 0} <small style="font-size: 13px; color: var(--text-muted);">/ ${data.dailyLimit || 40} limit</small>`;
+      if (crDailyLimitText) crDailyLimitText.textContent = `/ ${data.dailyLimit || 40} limit`;
+      if (crLastScan && data.stats.lastRunAt) {
+        const d = new Date(data.stats.lastRunAt);
+        crLastScan.textContent = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      }
+    }
+  } catch (err) {
+    console.warn('[CommentResponderUI] Config fetch error:', err.message);
+  }
+}
+
+async function fetchCommentResponderLogs() {
+  try {
+    const res = await fetch('/api/comment-responder/logs');
+    if (!res.ok) return;
+    const logs = await res.json();
+    const feed = document.getElementById('crRepliesFeed');
+    const badge = document.getElementById('crLogsBadge');
+    if (!feed) return;
+
+    if (badge) badge.textContent = `${logs.length} Replies Logged`;
+
+    if (!logs || logs.length === 0) {
+      feed.innerHTML = `
+        <div class="empty-state" style="padding: 40px 20px; text-align: center; color: var(--text-muted);">
+          <i class="fa-solid fa-comment-slash" style="font-size: 36px; margin-bottom: 12px; opacity: 0.5;"></i>
+          <p>No comments replied yet. When viewers comment on your videos, humanized Free Fire AI replies will appear right here!</p>
+        </div>
+      `;
+      return;
+    }
+
+    feed.innerHTML = logs.map(item => `
+      <div style="background: rgba(15, 23, 42, 0.6); border: 1px solid #334155; border-radius: 10px; padding: 14px 16px; display: flex; flex-direction: column; gap: 8px;">
+        <div style="display: flex; align-items: center; justify-content: space-between;">
+          <div style="display: flex; align-items: center; gap: 8px;">
+            <div style="width: 28px; height: 28px; border-radius: 50%; background: #3b82f6; display: flex; align-items: center; justify-content: center; color: #fff; font-size: 12px; font-weight: 700;">
+              ${(item.author || 'V')[0].toUpperCase()}
+            </div>
+            <strong style="font-size: 13.5px; color: #f8fafc;">@${item.author || 'Viewer'}</strong>
+          </div>
+          <span style="font-size: 11px; color: var(--text-muted);">${new Date(item.repliedAt || Date.now()).toLocaleTimeString()}</span>
+        </div>
+        <div style="background: rgba(30, 41, 59, 0.5); padding: 8px 12px; border-radius: 6px; font-size: 13px; color: #cbd5e1; border-left: 3px solid #64748b;">
+          "${item.original || ''}"
+        </div>
+        <div style="background: rgba(16, 185, 129, 0.1); border: 1px solid rgba(16, 185, 129, 0.25); border-radius: 6px; padding: 9px 12px; font-size: 13px; color: #34d399; display: flex; gap: 8px; align-items: flex-start;">
+          <i class="fa-solid fa-reply" style="margin-top: 3px; font-size: 12px;"></i>
+          <div style="flex: 1;">
+            <strong style="color: #6ee7b7; font-size: 12px;">AI Streamer Reply:</strong>
+            <div style="color: #fff; margin-top: 2px;">${item.reply || ''}</div>
+          </div>
+        </div>
+      </div>
+    `).join('');
+  } catch (err) {
+    console.warn('[CommentResponderUI] Logs fetch error:', err.message);
+  }
+}
+
+document.getElementById('crSaveConfigBtn')?.addEventListener('click', async () => {
+  const btn = document.getElementById('crSaveConfigBtn');
+  const enabled = document.getElementById('crEnabledToggle')?.checked;
+  const checkIntervalMinutes = parseInt(document.getElementById('crIntervalInput')?.value, 10) || 5;
+  const dailyLimit = parseInt(document.getElementById('crDailyLimitInput')?.value, 10) || 40;
+  const streamerName = document.getElementById('crStreamerNameInput')?.value.trim() || 'MOHIT-M07';
+  const guildName = document.getElementById('crGuildNameInput')?.value.trim() || 'MOHIT ARMY';
+
+  if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Saving...'; }
+
+  try {
+    const res = await fetch('/api/comment-responder/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled, checkIntervalMinutes, dailyLimit, streamerName, guildName })
+    });
+    const data = await res.json();
+    if (data.success) {
+      showToast('✅ Auto-Comment Responder settings saved successfully!', 'success', 'Config Saved');
+      fetchCommentResponderConfig();
+    } else {
+      showToast('Failed to save settings: ' + data.error, true);
+    }
+  } catch (e) {
+    showToast('Error saving settings: ' + e.message, true);
+  } finally {
+    if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fa-solid fa-floppy-disk"></i> Save Settings'; }
+  }
+});
+
+document.getElementById('crTriggerScanBtn')?.addEventListener('click', async () => {
+  const btn = document.getElementById('crTriggerScanBtn');
+  const icon = document.getElementById('crScanIcon');
+  if (btn) btn.disabled = true;
+  if (icon) icon.classList.add('fa-spin');
+
+  try {
+    const res = await fetch('/api/comment-responder/trigger-scan', { method: 'POST' });
+    const data = await res.json();
+    if (data.success) {
+      showToast('🚀 Comment scan initiated! Checking new channel comments...', 'success', 'Scanning Comments');
+      setTimeout(() => {
+        fetchCommentResponderConfig();
+        fetchCommentResponderLogs();
+      }, 4000);
+    }
+  } catch (e) {
+    showToast('Scan error: ' + e.message, true);
+  } finally {
+    setTimeout(() => {
+      if (btn) btn.disabled = false;
+      if (icon) icon.classList.remove('fa-spin');
+    }, 2000);
+  }
+});
+

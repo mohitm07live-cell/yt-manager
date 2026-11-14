@@ -572,6 +572,57 @@ class YouTubeService {
       throw err;
     }
   }
+
+  /**
+   * Fetch recent comments for a channel or specific video using commentThreads.list
+   */
+  async fetchCommentThreads(authClient, options = {}) {
+    const youtube = this.getYoutubeClient(authClient);
+    try {
+      db.recordQuotaUsage(1, 'commentThreads.list');
+      const params = {
+        part: ['snippet', 'replies'],
+        maxResults: options.maxResults || 20,
+        order: options.order || 'time', // time or relevance
+        textFormat: 'plainText'
+      };
+
+      if (options.videoId) {
+        params.videoId = options.videoId;
+      } else {
+        params.allThreadsRelatedToChannelId = options.channelId;
+      }
+
+      const res = await youtube.commentThreads.list(params);
+      return res.data.items || [];
+    } catch (err) {
+      this.handleApiError(err, 'Fetch Comment Threads');
+      throw err;
+    }
+  }
+
+  /**
+   * Post a reply to an existing comment using comments.insert
+   */
+  async replyToComment(authClient, parentId, text) {
+    const youtube = this.getYoutubeClient(authClient);
+    try {
+      db.recordQuotaUsage(50, 'comments.insert');
+      const res = await youtube.comments.insert({
+        part: ['snippet'],
+        requestBody: {
+          snippet: {
+            parentId: parentId,
+            textOriginal: text
+          }
+        }
+      });
+      return res.data;
+    } catch (err) {
+      this.handleApiError(err, `Reply to Comment ${parentId}`);
+      throw err;
+    }
+  }
 }
 
 module.exports = new YouTubeService();

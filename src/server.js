@@ -19,6 +19,7 @@ const pollsService = require('./services/pollsService');
 const loyaltyService = require('./services/loyaltyService');
 const highlightsService = require('./services/highlightsService');
 const aiResponderService = require('./services/aiResponderService');
+const autoCommentResponderService = require('./services/autoCommentResponderService');
 const analyticsService = require('./services/analyticsService');
 const geminiService = require('./services/geminiService');
 const videoDownloaderService = require('./services/videoDownloaderService');
@@ -882,6 +883,31 @@ app.post('/api/ai/gemini/test', async (req, res) => {
 });
 
 // -------------------------------------------------------------
+// YouTube Channel Auto-Comment Responder Endpoints
+// -------------------------------------------------------------
+app.get('/api/comment-responder/config', (req, res) => {
+  res.json(autoCommentResponderService.getConfig());
+});
+
+app.get('/api/comment-responder/logs', (req, res) => {
+  res.json(autoCommentResponderService.getLogs());
+});
+
+app.post('/api/comment-responder/config', (req, res) => {
+  const updated = autoCommentResponderService.updateConfig(req.body);
+  res.json({ success: true, config: updated });
+});
+
+app.post('/api/comment-responder/trigger-scan', async (req, res) => {
+  try {
+    autoCommentResponderService.processChannelComments().catch(() => {});
+    res.json({ success: true, message: 'Comment scan cycle initiated' });
+  } catch (e) {
+    res.status(500).json({ success: false, error: e.message });
+  }
+});
+
+// -------------------------------------------------------------
 // YouTube API Quota Tracker Endpoint
 // -------------------------------------------------------------
 app.get('/api/quota', (req, res) => {
@@ -1539,6 +1565,11 @@ server.listen(PORT, '0.0.0.0', () => {
     botEngine.start().catch(err => {
       console.error('Failed to auto-start bot:', err.message);
     });
+  }
+
+  // Auto-start Channel Video Comment Responder if authenticated
+  if (auth.isAuthenticated() && autoCommentResponderService.config.enabled) {
+    autoCommentResponderService.start();
   }
 });
 
