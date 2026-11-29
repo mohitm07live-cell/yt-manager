@@ -58,7 +58,6 @@ loyaltyService.setOnTimeoutCallback((timeoutMsg) => {
 });
 highlightsService.setSocketIO(io);
 videoDownloaderService.setSocketIO(io);
-shortsAutoSyncService.setSocketIO(io);
 db.setQuotaChangeListener((quota) => {
   io.emit('quotaUpdated', quota);
 });
@@ -135,7 +134,18 @@ try {
 // Middlewares
 app.use(compression());
 app.use(helmet({
-  contentSecurityPolicy: false,
+  contentSecurityPolicy: {
+    directives: {
+      defaultSrc: ["'self'"],
+      scriptSrc: ["'self'", "'unsafe-inline'", 'https://cdn.jsdelivr.net'],
+      scriptSrcAttr: ["'unsafe-inline'"],
+      styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com', 'https://cdnjs.cloudflare.com'],
+      fontSrc: ["'self'", 'data:', 'https://fonts.gstatic.com', 'https://cdnjs.cloudflare.com'],
+      imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
+      mediaSrc: ["'self'", 'data:', 'blob:', 'https:'],
+      connectSrc: ["'self'", 'ws:', 'wss:', 'https:']
+    }
+  },
   crossOriginEmbedderPolicy: false
 }));
 app.use(cors());

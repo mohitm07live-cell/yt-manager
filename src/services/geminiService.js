@@ -53,6 +53,10 @@ class GeminiService {
     return this.config?.apiKey || config.GEMINI_API_KEY;
   }
 
+  getGroqApiKey() {
+    return this.config?.groqApiKey || process.env.GROQ_API_KEY || '';
+  }
+
   setApiKey(key) {
     this.config.apiKey = key.trim();
     this.genAIClient = null;
@@ -82,79 +86,166 @@ class GeminiService {
   }
 
   /**
-   * Calls Google Gemini via official SDK with REST fallback
+   * Fallback text generation via Groq OpenAI-compatible Chat Completions API
+   */
+  async generateWithGroq(prompt, sysPrompt = null, options = {}) {
+    const groqKey = this.getGroqApiKey();
+    if (!groqKey) return null;
+
+    const primaryGroqModel = this.config?.groqModel || 'openai/gpt-oss-120b';
+    const groqModels = [...new Set([primaryGroqModel, 'openai/gpt-oss-20b', 'qwen/qwen3.8-27b'])];
+    let lastGroqErr = null;
+
+    for (const model of groqModels) {
+      try {
+        const messages = [];
+        if (sysPrompt) {
+          messages.push({ role: 'system', content: sysPrompt });
+        }
+        messages.push({ role: 'user', content: prompt });
+
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 8000);
+
+        const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${groqKey}`
+          },
+          body: JSON.stringify({
+            model,
+            messages,
+            temperature: options.temperature !== undefined ? options.temperature : 0.7,
+            max_tokens: options.maxOutputTokens || 500
+          }),
+          signal: controller.signal
+        }).finally(() => clearTimeout(timeout));
+
+        if (!response.ok) {
+          const errJson = await response.json().catch(() => ({}));
+          lastGroqErr = new Error(errJson.error?.message || `Groq API error: ${response.status}`);
+          continue;
+        }
+
+        const data = await response.json();
+        const text = data.choices?.[0]?.message?.content || '';
+        if (text) return text.trim();
+      } catch (err) {
+        lastGroqErr = err;
+      }
+    }
+
+    if (lastGroqErr) {
+      throw lastGroqErr;
+    }
+    return null;
+  }
+
+  /**
+   * Calls Google Gemini via official SDK with REST + Groq fallback
    */
   async generateText(prompt, systemInstruction = null, options = {}) {
     const apiKey = this.getApiKey();
-    if (!apiKey) {
-      throw new Error('Gemini API Key is not configured. Please add your Gemini API Key in Settings.');
+    const groqKey = this.getGroqApiKey();
+    if (!apiKey && !groqKey) {
+      throw new Error('Gemini/Groq API Key is not configured. Please add an API Key in Settings.');
     }
 
-    const modelName = this.config.model || 'gemini-2.5-flash';
     const sysPrompt = systemInstruction || this.config.customPrompt || undefined;
+    let lastError = null;
 
-    // 1. Try official @google/generative-ai SDK with timeout
-    try {
-      const genAI = this.getGenAI();
-      if (genAI) {
-        const model = genAI.getGenerativeModel({
-          model: modelName,
-          systemInstruction: sysPrompt ? { parts: [{ text: sysPrompt }] } : undefined,
+    if (apiKey) {
+      const primaryModel = this.config.model || 'gemini-2.5-flash';
+      const candidateModels = [...new Set([primaryModel, 'gemini-3.8-flash', 'gemini-3.5-flash-lite'])];
+
+      for (const modelName of candidateModels) {
+      // 1. Try official @google/generative-ai SDK with timeout
+      try {
+        const genAI = this.getGenAI();
+        if (genAI) {
+          const model = genAI.getGenerativeModel({
+            model: modelName,
+            systemInstruction: sysPrompt ? { parts: [{ text: sysPrompt }] } : undefined,
+            generationConfig: {
+              temperature: options.temperature !== undefined ? options.temperature : 0.7,
+              maxOutputTokens: options.maxOutputTokens || 1200
+            }
+          });
+
+          // 8 second timeout so it never hangs background tasks
+          const timeoutPromise = new Promise((_, reject) => setTimeout(() => reject(new Error('Gemini SDK timeout')), 8000));
+          const callPromise = (async () => {
+            const result = await model.generateContent(prompt);
+            const response = await result.response;
+            return response.text();
+          })();
+
+          const text = await Promise.race([callPromise, timeoutPromise]);
+          if (text) return text.trim();
+        }
+      } catch (sdkErr) {
+        lastError = sdkErr;
+        console.warn(`[GeminiService] SDK warning (${modelName}), trying REST/fallback:`, sdkErr.message);
+      }
+
+      // 2. Direct REST Fallback with timeout
+      try {
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${apiKey}`;
+        const contents = [{ role: 'user', parts: [{ text: prompt }] }];
+        const body = {
+          contents,
           generationConfig: {
             temperature: options.temperature !== undefined ? options.temperature : 0.7,
             maxOutputTokens: options.maxOutputTokens || 1200
           }
-        });
+        };
 
-        // 8 second timeout so it never hangs background tasks
-        const timeoutPromise = new Promise((_, reject) => setTimeout(() => reject(new Error('Gemini SDK timeout')), 8000));
-        const callPromise = (async () => {
-          const result = await model.generateContent(prompt);
-          const response = await result.response;
-          return response.text();
-        })();
+        if (sysPrompt) {
+          body.systemInstruction = { parts: [{ text: sysPrompt }] };
+        }
 
-        const text = await Promise.race([callPromise, timeoutPromise]);
+        const controller = new AbortController();
+        const restTimeout = setTimeout(() => controller.abort(), 8000);
+
+        const response = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+          signal: controller.signal
+        }).finally(() => clearTimeout(restTimeout));
+
+        if (!response.ok) {
+          const errJson = await response.json().catch(() => ({}));
+          const errMsg = errJson.error?.message || `Gemini API error: ${response.status} ${response.statusText}`;
+          lastError = new Error(errMsg);
+          // On 429 quota or 404 model error, try next fallback model
+          if (response.status === 429 || response.status === 404) continue;
+          throw lastError;
+        }
+
+        const data = await response.json();
+        const candidate = data.candidates?.[0];
+        const text = candidate?.content?.parts?.[0]?.text || '';
         if (text) return text.trim();
+      } catch (restErr) {
+        lastError = restErr;
       }
-    } catch (sdkErr) {
-      console.warn('[GeminiService] SDK call warning, falling back to direct REST API:', sdkErr.message);
-    }
-
-    // 2. Direct REST Fallback with timeout
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${apiKey}`;
-    const contents = [{ role: 'user', parts: [{ text: prompt }] }];
-    const body = {
-      contents,
-      generationConfig: {
-        temperature: options.temperature !== undefined ? options.temperature : 0.7,
-        maxOutputTokens: options.maxOutputTokens || 1200
       }
-    };
-
-    if (sysPrompt) {
-      body.systemInstruction = { parts: [{ text: sysPrompt }] };
     }
 
-    const controller = new AbortController();
-    const restTimeout = setTimeout(() => controller.abort(), 8000);
-
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-      signal: controller.signal
-    }).finally(() => clearTimeout(restTimeout));
-
-    if (!response.ok) {
-      const errJson = await response.json().catch(() => ({}));
-      throw new Error(errJson.error?.message || `Gemini API error: ${response.status} ${response.statusText}`);
+    // 3. Groq API Fallback when Gemini quota is exhausted or unavailable
+    if (groqKey) {
+      try {
+        console.warn('[GeminiService] Falling back to Groq API...');
+        const groqText = await this.generateWithGroq(prompt, sysPrompt, options);
+        if (groqText) return groqText;
+      } catch (groqErr) {
+        lastError = groqErr;
+      }
     }
 
-    const data = await response.json();
-    const candidate = data.candidates?.[0];
-    const text = candidate?.content?.parts?.[0]?.text || '';
-    return text.trim();
+    throw lastError || new Error('Gemini and Groq APIs failed across all fallback models.');
   }
 
   /**

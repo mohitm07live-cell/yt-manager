@@ -880,6 +880,25 @@ class ShortsAutoSyncService {
     let downloadedFilePath = null;
 
     try {
+      // Pre-flight OAuth token check before scanning or downloading
+      const authClient = this.getDestinationAuthClient(targetChannelId);
+      if (!authClient) {
+        throw new Error(`Destination YouTube channel for ${ch.name || targetChannelId} is not connected. Please connect your YouTube account.`);
+      }
+      try {
+        await authClient.getAccessToken();
+      } catch (authErr) {
+        const msg = authErr?.message || String(authErr);
+        if (/invalid_grant/i.test(msg)) {
+          if (ch.settings) {
+            ch.settings.autoSyncEnabled = false;
+            this.saveLedger();
+          }
+          throw new Error(`YouTube OAuth token expired or revoked (invalid_grant) for ${ch.name || targetChannelId}. Auto-sync paused — please reconnect your YouTube account.`);
+        }
+        throw authErr;
+      }
+
       this.emitProgress({
         stage: 'scanning',
         progress: 5,

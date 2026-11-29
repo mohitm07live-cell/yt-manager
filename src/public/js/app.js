@@ -1,3 +1,28 @@
+// Theme Switcher (Single Dark / Warm Light Toggle)
+function applyDashboardTheme(theme) {
+  const chosen = theme === 'light' ? 'light' : 'dark';
+  document.documentElement.setAttribute('data-theme', chosen);
+  localStorage.setItem('ytm_theme', chosen);
+  const icon = document.getElementById('themeToggleIcon');
+  const label = document.getElementById('themeToggleLabel');
+  if (icon) {
+    icon.className = chosen === 'light' ? 'fa-solid fa-sun' : 'fa-solid fa-moon';
+  }
+  if (label) {
+    label.textContent = chosen === 'light' ? 'Light' : 'Dark';
+  }
+}
+
+(function initThemeSwitcher() {
+  const saved = localStorage.getItem('ytm_theme');
+  applyDashboardTheme(saved === 'light' ? 'light' : 'dark');
+  document.getElementById('themeToggleBtn')?.addEventListener('click', () => {
+    const current = document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
+    const next = current === 'light' ? 'dark' : 'light';
+    applyDashboardTheme(next);
+  });
+})();
+
 // Socket.io instance
 const socket = io();
 window.socket = socket;
@@ -1464,7 +1489,7 @@ socket.on('chatMessage', (msg) => {
 socket.on('botResponse', (data) => {
   appendBotResponse(data);
   if (data.isSimulated) {
-    appendSimOutput(`🤖 [Bot Reply to @${data.author}]: ${escapeHtml(data.response)}`, 'bot');
+    appendSimOutput(`🤖 [Bot Reply to @${String(data.author || 'Viewer').replace(/^@+/, '')}]: ${escapeHtml(data.response)}`, 'bot');
   }
   const counter = document.getElementById('statCommands');
   counter.textContent = (parseInt(counter.textContent.replace(/,/g, ''), 10) + 1).toLocaleString();
@@ -2307,21 +2332,26 @@ document.getElementById('saveGeminiSettingsBtn')?.addEventListener('click', asyn
 document.getElementById('testGeminiApiBtn')?.addEventListener('click', async () => {
   const btn = document.getElementById('testGeminiApiBtn');
   if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Testing AI...'; }
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 15000);
   try {
     const res = await fetch('/api/ai/gemini/test', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ prompt: 'Say a 1-sentence friendly greeting in Hinglish for Mohit-M07 stream viewers!' })
+      body: JSON.stringify({ prompt: 'Say a 1-sentence friendly greeting in Hinglish for Mohit-M07 stream viewers!' }),
+      signal: controller.signal
     });
     const data = await res.json();
     if (data.success) {
-      showToast(`🤖 Gemini AI Reply: "${data.reply}"`, 'success', 'Gemini AI Working!');
+      showToast(`🤖 AI Reply: "${data.reply}"`, 'success', 'AI Test Passed!');
     } else {
-      showToast(`Gemini Error: ${data.error}`, true);
+      showToast(`AI Error: ${data.error}`, true);
     }
   } catch (err) {
-    showToast(`Test failed: ${err.message}`, true);
+    const msg = err.name === 'AbortError' ? 'Request timed out after 15s' : err.message;
+    showToast(`Test failed: ${msg}`, true);
   } finally {
+    clearTimeout(timeoutId);
     if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fa-solid fa-bolt"></i> ✨ Test Gemini AI'; }
   }
 });
@@ -3599,7 +3629,7 @@ function renderVideoInspectionResult(data) {
           ${comments.length > 0 ? comments.map(c => `
             <div class="comment-item-card" style="border-left: 3px solid #38bdf8; margin-bottom: 8px;">
               <div class="comment-author-row">
-                <span class="comment-author" style="color: #38bdf8; font-weight: 700;">@${escapeHtml(c.author)}</span>
+                <span class="comment-author" style="color: var(--accent-cyan, #38bdf8); font-weight: 700;">@${escapeHtml(String(c.author || 'Viewer').replace(/^@+/, ''))}</span>
                 <span class="comment-likes"><i class="fa-solid fa-heart" style="color: #f43f5e;"></i> ${c.likeCount || 0}</span>
               </div>
               <div class="comment-text" style="color: #f1f5f9; font-size: 13px; margin-top: 3px;">${escapeHtml(c.text)}</div>
@@ -6101,29 +6131,32 @@ async function fetchCommentResponderLogs() {
       return;
     }
 
-    feed.innerHTML = logs.map(item => `
-      <div style="background: rgba(15, 23, 42, 0.6); border: 1px solid #334155; border-radius: 10px; padding: 14px 16px; display: flex; flex-direction: column; gap: 8px;">
-        <div style="display: flex; align-items: center; justify-content: space-between;">
-          <div style="display: flex; align-items: center; gap: 8px;">
-            <div style="width: 28px; height: 28px; border-radius: 50%; background: #3b82f6; display: flex; align-items: center; justify-content: center; color: #fff; font-size: 12px; font-weight: 700;">
-              ${(item.author || 'V')[0].toUpperCase()}
+    feed.innerHTML = logs.map(item => {
+      const cleanAuthor = String(item.author || 'Viewer').replace(/^@+/, '').trim() || 'Viewer';
+      return `
+      <div class="comment-log-card">
+        <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px;">
+          <div style="display: flex; align-items: center; gap: 8px; min-width: 0;">
+            <div style="width: 28px; height: 28px; border-radius: 50%; background: var(--accent-blue, #3b82f6); display: flex; align-items: center; justify-content: center; color: #fff; font-size: 12px; font-weight: 700; flex-shrink: 0;">
+              ${cleanAuthor[0].toUpperCase()}
             </div>
-            <strong style="font-size: 13.5px; color: #f8fafc;">@${item.author || 'Viewer'}</strong>
+            <strong style="font-size: 13.5px; color: var(--text-main); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">@${escapeHtml(cleanAuthor)}</strong>
           </div>
-          <span style="font-size: 11px; color: var(--text-muted);">${new Date(item.repliedAt || Date.now()).toLocaleTimeString()}</span>
+          <span style="font-size: 11px; color: var(--text-muted); flex-shrink: 0;">${new Date(item.repliedAt || Date.now()).toLocaleTimeString()}</span>
         </div>
-        <div style="background: rgba(30, 41, 59, 0.5); padding: 8px 12px; border-radius: 6px; font-size: 13px; color: #cbd5e1; border-left: 3px solid #64748b;">
-          "${item.original || ''}"
+        <div class="comment-log-original">
+          "${escapeHtml(item.original || '')}"
         </div>
-        <div style="background: rgba(16, 185, 129, 0.1); border: 1px solid rgba(16, 185, 129, 0.25); border-radius: 6px; padding: 9px 12px; font-size: 13px; color: #34d399; display: flex; gap: 8px; align-items: flex-start;">
+        <div class="comment-log-reply">
           <i class="fa-solid fa-reply" style="margin-top: 3px; font-size: 12px;"></i>
           <div style="flex: 1;">
-            <strong style="color: #6ee7b7; font-size: 12px;">AI Streamer Reply:</strong>
-            <div style="color: #fff; margin-top: 2px;">${item.reply || ''}</div>
+            <strong style="color: var(--accent-emerald); font-size: 12px;">AI Streamer Reply:</strong>
+            <div style="color: var(--text-main); margin-top: 2px;">${escapeHtml(item.reply || '')}</div>
           </div>
         </div>
       </div>
-    `).join('');
+    `;
+    }).join('');
   } catch (err) {
     console.warn('[CommentResponderUI] Logs fetch error:', err.message);
   }

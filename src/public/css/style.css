@@ -3849,3 +3849,540 @@ input:checked + .slider:before {
 
 
 
+
+
+/* =============================================================
+ * 17. Pro Theme System & Layout/UI Bug Fixes (UI/UX Pro Max)
+ * ============================================================= */
+
+/* Theme Palettes (Pure Obsidian Neutral + YouTube Coral-Red — zero blue/purple, zero navy) */
+:root,
+[data-theme="dark"] {
+  --bg-primary: #0a0a0b;
+  --bg-secondary: #111113;
+  --bg-card: #17171a;
+  --card-bg: #17171a;
+  --bg-card-hover: #1f1f23;
+  --border-color: #27272a;
+  --border-focus: #e5484d;
+  --text-main: #f4f4f5;
+  --text-primary: #f4f4f5;
+  --text-secondary: #d4d4d8;
+  --text-muted: #a1a1aa;
+  --text-subtle: #71717a;
+  --accent-primary: #e5484d;
+  --accent-indigo: #f06065;
+  --accent-blue: #f06065;
+  --accent-purple: #e5484d;
+  --accent-cyan: #a1a1aa;
+  --accent-indigo-glow: rgba(229, 72, 77, 0.13);
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.45), 0 8px 24px -14px rgba(0, 0, 0, 0.7);
+}
+
+[data-theme="light"] {
+  /* Warm Stone / Paper palette + Deep Coral-Red — zero harsh white glare */
+  --bg-primary: #ece9e1;
+  --bg-secondary: #f3f0e8;
+  --bg-card: #f8f6f0;
+  --card-bg: #f8f6f0;
+  --bg-card-hover: #fcfbf8;
+  --border-color: #d8d3c8;
+  --border-focus: #dc2626;
+  --text-main: #18181b;
+  --text-primary: #18181b;
+  --text-secondary: #3f3f46;
+  --text-muted: #52525b;
+  --text-subtle: #71717a;
+  --accent-primary: #dc2626;
+  --accent-indigo: #dc2626;
+  --accent-blue: #dc2626;
+  --accent-purple: #b91c1c;
+  --accent-cyan: #52525b;
+  --accent-indigo-glow: rgba(220, 38, 38, 0.1);
+  --shadow-card: 0 1px 2px rgba(24, 24, 27, 0.06), 0 4px 14px -8px rgba(24, 24, 27, 0.08);
+}
+
+/* Unify EVERY surface (kill all leftover navy #0f172a / #1e293b backgrounds) */
+.studio-subnav-bar,
+.quota-progress-container,
+.quota-metric-box,
+.activity-item,
+.broadcast-card,
+.channel-card,
+.analytics-hero-card,
+.modal-card,
+.info-alert,
+.empty-state,
+.command-table-wrapper,
+.table-container,
+.sidebar-user,
+.toast-item,
+#tab-comment-responder .card,
+#tab-analytics [class*="ypp-"],
+#tab-analytics [class*="milestone-"] {
+  background: var(--bg-card) !important;
+  border-color: var(--border-color) !important;
+  color: var(--text-main) !important;
+  box-shadow: var(--shadow-card) !important;
+}
+
+.switch input:checked + .slider {
+  background-color: var(--accent-primary) !important;
+}
+
+.quota-progress-container,
+.activity-item,
+.info-alert,
+.data-table thead th,
+.top-videos-table thead th {
+  background: var(--bg-secondary) !important;
+  border-color: var(--border-color) !important;
+}
+
+input,
+select,
+textarea,
+.form-control {
+  background: var(--bg-secondary) !important;
+  color: var(--text-main) !important;
+  border-color: var(--border-color) !important;
+}
+
+.brand-text h2 span {
+  background: none !important;
+  -webkit-text-fill-color: var(--accent-indigo) !important;
+  color: var(--accent-indigo) !important;
+}
+
+.studio-tab-btn.active {
+  background: var(--accent-indigo-glow) !important;
+  border-color: var(--border-focus) !important;
+  color: var(--accent-indigo) !important;
+  box-shadow: none !important;
+}
+
+.badge-version {
+  background: var(--bg-secondary) !important;
+  color: var(--text-secondary) !important;
+  border: 1px solid var(--border-color) !important;
+}
+
+.nav-item.active i,
+.btn-link,
+a.btn-link {
+  color: var(--accent-indigo) !important;
+}
+
+.card-header i {
+  color: var(--text-secondary) !important;
+}
+
+/* Unify surfaces & tame noisy multi-color glows */
+body {
+  background: var(--bg-primary) !important;
+  background-image: none !important;
+  color: var(--text-main) !important;
+}
+
+.sidebar {
+  background: var(--bg-secondary) !important;
+  border-right: 1px solid var(--border-color) !important;
+  backdrop-filter: none !important;
+}
+
+.glass-card,
+.stat-card,
+.mod-card,
+.quota-tracker-card,
+.quota-header-pill,
+.bot-control-pill,
+.theme-toggle-btn {
+  background: var(--bg-card) !important;
+  border: 1px solid var(--border-color) !important;
+  box-shadow: var(--shadow-card) !important;
+  backdrop-filter: none !important;
+}
+
+.glass-card:hover,
+.stat-card:hover,
+.mod-card:hover {
+  background: var(--bg-card-hover) !important;
+}
+
+/* Tame multi-color neon icon boxes into calm neutral surfaces */
+.stat-icon,
+.mod-icon {
+  background: var(--bg-secondary) !important;
+  color: var(--text-secondary) !important;
+  box-shadow: none !important;
+  border: 1px solid var(--border-color) !important;
+}
+
+.brand-logo {
+  background: var(--accent-primary) !important;
+  box-shadow: none !important;
+}
+
+.pulse-ring {
+  display: none !important;
+}
+
+/* Theme Toggle Button */
+.theme-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 13px;
+  border-radius: var(--radius-full);
+  color: var(--text-main) !important;
+  font-size: 12.5px;
+  font-weight: 600;
+  font-family: var(--font-body);
+  cursor: pointer;
+  flex-shrink: 0;
+  white-space: nowrap;
+  transition: var(--transition);
+}
+
+.theme-toggle-btn:hover {
+  background: var(--bg-card-hover) !important;
+  border-color: var(--text-subtle) !important;
+}
+
+.theme-toggle-btn i {
+  color: var(--accent-indigo);
+}
+
+.nav-item {
+  color: var(--text-muted) !important;
+}
+
+.nav-item:hover {
+  background: rgba(255, 255, 255, 0.05) !important;
+  color: var(--text-main) !important;
+}
+
+[data-theme="light"] .nav-item:hover {
+  background: rgba(9, 9, 11, 0.05) !important;
+}
+
+.nav-item.active {
+  background: var(--accent-indigo-glow) !important;
+  border: 1px solid var(--border-focus) !important;
+  color: var(--text-main) !important;
+  box-shadow: none !important;
+}
+
+.btn-primary {
+  background: var(--accent-primary) !important;
+  border-color: var(--accent-primary) !important;
+  color: #ffffff !important;
+  box-shadow: none !important;
+}
+
+.btn-primary:hover {
+  filter: brightness(1.08);
+}
+
+.btn-secondary {
+  background: var(--bg-secondary) !important;
+  border: 1px solid var(--border-color) !important;
+  color: var(--text-main) !important;
+}
+
+.btn-secondary:hover {
+  background: var(--bg-card-hover) !important;
+  border-color: var(--text-subtle) !important;
+}
+
+.card-header h3,
+.card-header h4,
+.top-header h1,
+.brand-text h2 {
+  color: var(--text-main) !important;
+}
+
+.subtitle,
+.nav-section-title {
+  color: var(--text-subtle) !important;
+}
+
+[data-theme="light"] body {
+  background: var(--bg-primary);
+  color: var(--text-main);
+}
+
+[data-theme="light"] .sidebar {
+  background: #ffffff;
+  border-right: 1px solid var(--border-color);
+}
+
+[data-theme="light"] .brand-text h2,
+[data-theme="light"] .nav-item,
+[data-theme="light"] .glass-card,
+[data-theme="light"] .stat-card,
+[data-theme="light"] .mod-card,
+[data-theme="light"] .top-header h1,
+[data-theme="light"] .top-header h1 span,
+[data-theme="light"] .card-header h3,
+[data-theme="light"] .card-header h4,
+[data-theme="light"] .glass-card h3,
+[data-theme="light"] .glass-card h4,
+[data-theme="light"] .user-profile-card,
+[data-theme="light"] .user-profile-card *,
+[data-theme="light"] .quota-tracker-card,
+[data-theme="light"] .quota-tracker-card * {
+  color: var(--text-main) !important;
+  -webkit-text-fill-color: var(--text-main) !important;
+}
+
+[data-theme="light"] .user-profile-card,
+[data-theme="light"] .sidebar-footer,
+[data-theme="light"] .sidebar-user,
+[data-theme="light"] .quota-tracker-card,
+[data-theme="light"] .quota-progress-container,
+[data-theme="light"] .toast-item {
+  background: var(--bg-card) !important;
+  color: var(--text-main) !important;
+  border-color: var(--border-color) !important;
+  box-shadow: var(--shadow-card) !important;
+}
+
+[data-theme="light"] .sidebar-footer *,
+[data-theme="light"] .sidebar-user *,
+[data-theme="light"] .quota-progress-container *,
+[data-theme="light"] .toast-item * {
+  color: var(--text-main) !important;
+  -webkit-text-fill-color: var(--text-main) !important;
+}
+
+[data-theme="light"] .glass-card,
+[data-theme="light"] .stat-card,
+[data-theme="light"] .mod-card,
+[data-theme="light"] .quota-header-pill,
+[data-theme="light"] .bot-control-pill,
+[data-theme="light"] .theme-switcher-pill {
+  background: var(--bg-card);
+  border-color: var(--border-color);
+}
+
+[data-theme="light"] input,
+[data-theme="light"] select,
+[data-theme="light"] textarea,
+[data-theme="light"] .form-control {
+  background: #ffffff !important;
+  color: #0f172a !important;
+  border-color: rgba(15, 23, 42, 0.2) !important;
+}
+
+/* Header Theme Switcher Pill */
+.header-right {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.theme-switcher-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  padding: 5px 12px;
+  border-radius: var(--radius-full);
+  box-shadow: 0 4px 15px rgba(0, 0, 0, 0.18);
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.theme-switcher-pill select {
+  background: transparent;
+  border: none;
+  color: var(--text-main);
+  font-size: 12.5px;
+  font-weight: 600;
+  font-family: var(--font-body);
+  cursor: pointer;
+  outline: none;
+  padding-right: 4px;
+  width: auto;
+  min-width: 118px;
+  white-space: nowrap;
+}
+
+.theme-switcher-pill select option {
+  background: var(--bg-secondary);
+  color: var(--text-main);
+}
+
+/* Fix 1: Sidebar Overlap — keep nav scrollable above user profile card */
+.sidebar {
+  display: flex !important;
+  flex-direction: column !important;
+  height: 100vh !important;
+  overflow: hidden !important;
+}
+
+.nav-menu {
+  flex: 1 1 auto !important;
+  min-height: 0 !important;
+  overflow-y: auto !important;
+  padding-bottom: 12px !important;
+}
+
+.sidebar-footer,
+.user-profile-card {
+  position: relative !important;
+  flex-shrink: 0 !important;
+  margin-top: auto !important;
+  z-index: 2;
+}
+
+/* Fix 2: Main Content & Full-Width Footer */
+.main-content {
+  flex: 1 1 0% !important;
+  min-width: 0 !important;
+  display: flex !important;
+  flex-direction: column !important;
+}
+
+.tab-container {
+  flex: 1 0 auto;
+  width: 100%;
+}
+
+.main-content > footer {
+  width: 100% !important;
+  grid-column: 1 / -1 !important;
+  margin-top: 40px;
+}
+
+/* Fix 3: Settings Form Controls & Select Readability */
+select.form-control,
+#geminiModelSelect,
+#voiceSelect {
+  background-color: var(--bg-secondary) !important;
+  color: var(--text-main) !important;
+  border: 1px solid var(--border-color) !important;
+  height: 42px;
+  line-height: 1.4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+select.form-control option,
+#geminiModelSelect option,
+#voiceSelect option {
+  background-color: var(--bg-secondary);
+  color: var(--text-main);
+}
+
+textarea.form-control,
+#geminiPromptInput {
+  background-color: var(--bg-secondary) !important;
+  color: var(--text-main) !important;
+  border: 1px solid var(--border-color) !important;
+  line-height: 1.5;
+}
+
+/* Fix 4: Channel Analytics Table Collision & Horizontal Overflow */
+.table-responsive,
+.analytics-table-wrapper,
+#tab-commands .table-container,
+#tab-analytics .glass-card .card-body {
+  overflow-x: auto;
+  max-width: 100%;
+}
+
+.video-thumb-cell {
+  min-width: 240px;
+  max-width: 340px;
+}
+
+.video-meta {
+  min-width: 0;
+  flex: 1;
+}
+
+.video-meta .video-title {
+  display: block;
+  max-width: 240px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Fix 5: Live Alerts Media URL Input Squishing */
+.mod-card-body .form-row {
+  grid-template-columns: 1fr !important;
+}
+
+.mod-card-body input[id$="MediaUrl"] {
+  min-width: 180px;
+  flex: 1 1 200px;
+}
+
+.mod-card-body div[style*="display: flex; gap: 6px"] {
+  flex-wrap: wrap;
+}
+
+/* Fix 6: Comment Log Cards (Theme-Aware) */
+.comment-log-card {
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.comment-log-original {
+  background: rgba(148, 163, 184, 0.1);
+  padding: 8px 12px;
+  border-radius: 6px;
+  font-size: 13px;
+  color: var(--text-secondary);
+  border-left: 3px solid var(--text-subtle);
+}
+
+.comment-log-reply {
+  background: rgba(16, 185, 129, 0.1);
+  border: 1px solid rgba(16, 185, 129, 0.25);
+  border-radius: 6px;
+  padding: 9px 12px;
+  font-size: 13px;
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+}
+
+/* Fix 7: Accessibility, Cursor & Smooth Transitions */
+button,
+.btn,
+.nav-item,
+.studio-tab-btn,
+select,
+a[href] {
+  cursor: pointer;
+}
+
+button:focus-visible,
+.btn:focus-visible,
+.nav-item:focus-visible,
+.studio-tab-btn:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid var(--accent-indigo);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

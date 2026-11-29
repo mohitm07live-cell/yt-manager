@@ -17,16 +17,16 @@ const DEFAULT_CONFIG = {
   dailyLimit: 40,                 // Max auto-replies in 24 hours
   freeFireTrained: true,          // Use Free Fire specialized persona & knowledge
   streamerName: 'MOHIT-M07',
-  streamerHandle: '@mohitm07liveee',
-  guildName: 'MOHIT ARMY',
+  streamerHandle: '@mohitm07live',
+  guildName: 'HELLFIRE™',
   defaultLanguage: 'Hinglish',
   autoHeart: false,
   skipOwnComments: true,
   keywords: {
-    uid: "Bhai Mohit ki Free Fire UID: MOHIT-M07 (Guild: MOHIT ARMY) hai! Request send kar dena bhai! 🎮🔥",
+    uid: "Bhai Mohit ki Free Fire UID: 309464498 (IGN: MOHIT M07Live, Guild: HELLFIRE™ | ID: 3056752921) hai! Request bhej dena bhai! 🎮🔥",
     sensi: "🎯 Headshot Sensitivity: General 98, Red Dot 95, 2X 90, 4X 85, Sniper 70, DPI 440! Try karke feedback dena bhai! ⚡",
-    custom: "🔥 Custom Room agle live stream par banega! Stream roz sham ko live hoti hai, notification on rakho! 🏆",
-    giveaway: "🎁 Weekly giveaway aur redeem codes live stream par aate hain bhai! Active rehna channel pe! 💎",
+    custom: "🔥 Custom Room & 100 Rs Giveaway sham 6 se 8 PM IST live stream par hota hai (kabhi dopahar me bhi)! Bell icon on rakhna bhai! 🏆",
+    giveaway: "🎁 50K Subscribers par 8 Years Old Level 72 Free Fire Account (UID: 309464498) Giveaway + weekly redeem codes aate hain bhai! Channel pe active rehna! 💎🔥",
     specs: "🖥️ PC Specs: RTX 4070, i7 / Ryzen 7, 32GB RAM, Ultra settings pe game chalta hai! 🚀"
   }
 };
@@ -234,7 +234,8 @@ class AutoCommentResponderService extends EventEmitter {
         const snippet = topComment.snippet || {};
         const authorName = snippet.authorDisplayName || 'Viewer';
         const authorChannelId = snippet.authorChannelId?.value || '';
-        const commentText = snippet.textDisplay || snippet.textOriginal || '';
+        const rawCommentText = snippet.textOriginal || snippet.textDisplay || '';
+        const commentText = rawCommentText.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 
         // 1. Skip if it's streamer's own comment
         if (authorChannelId === channelId) {
@@ -265,13 +266,16 @@ class AutoCommentResponderService extends EventEmitter {
           continue;
         }
 
-        // 3. Generate Free Fire / Humanized Gaming Reply
-        const replyText = await this.generateSmartCommentReply(authorName, commentText);
+        // 3. Check subscriber & first-comment context
+        const subscriberContext = this.getSubscriberContext(authorChannelId, authorName, channelInfo);
+
+        // 4. Generate Free Fire / Humanized Gaming Reply
+        const replyText = await this.generateSmartCommentReply(authorName, commentText, subscriberContext);
         if (!replyText) {
           continue;
         }
 
-        // 4. Post Reply via comments.insert
+        // 5. Post Reply via comments.insert
         try {
           await youtubeService.replyToComment(authClient, commentId, replyText);
           
@@ -281,6 +285,9 @@ class AutoCommentResponderService extends EventEmitter {
           const logItem = {
             id: commentId,
             author: authorName,
+            authorChannelId,
+            isFirstSubscriberComment: Boolean(subscriberContext?.isSubscriber && subscriberContext?.isFirstComment),
+            subscriberNumber: subscriberContext?.subscriberNumber || null,
             original: commentText,
             reply: replyText,
             videoTitle: snippet.videoTitle || 'YouTube Video/Short',
@@ -319,71 +326,150 @@ class AutoCommentResponderService extends EventEmitter {
   }
 
   /**
+   * Checks if the commenter is a tracked active subscriber making their first comment.
+   */
+  getSubscriberContext(authorChannelId, authorName, channelInfo = {}) {
+    if (!authorChannelId) return null;
+
+    const subs = db.getSubscribers();
+    const activeSubs = subs.filter(s => s.status === 'active');
+    const idx = activeSubs.findIndex(s => s.channelId === authorChannelId);
+    if (idx === -1) return null;
+
+    const alreadyCommented = this.replyLogs.some(
+      log => (log.authorChannelId && log.authorChannelId === authorChannelId) ||
+             (log.author && authorName && log.author.toLowerCase() === authorName.toLowerCase())
+    );
+    if (alreadyCommented) {
+      return { isSubscriber: true, isFirstComment: false, subscriberNumber: null };
+    }
+
+    const totalSubs = parseInt(channelInfo.subscriberCount, 10);
+    // activeSubs is newest-first (unshift in db.syncSubscribers)
+    const subscriberNumber = (!Number.isNaN(totalSubs) && totalSubs >= activeSubs.length)
+      ? Math.max(1, totalSubs - idx)
+      : Math.max(1, activeSubs.length - idx);
+
+    return {
+      isSubscriber: true,
+      isFirstComment: true,
+      subscriberNumber,
+      subscribedAt: activeSubs[idx].subscribedAt
+    };
+  }
+
+  /**
    * Generates a fully trained, humanized Free Fire gamer reply
    */
-  async generateSmartCommentReply(authorName, commentText) {
+  async generateSmartCommentReply(authorName, commentText, subscriberContext = null) {
     const cleanAuthor = String(authorName || 'bhai').replace(/^@+/, '').trim();
     const textLower = commentText.toLowerCase().trim();
+    const isNewSubFirstComment = Boolean(subscriberContext?.isSubscriber && subscriberContext?.isFirstComment && subscriberContext?.subscriberNumber);
+    const subNum = subscriberContext?.subscriberNumber;
 
     // Direct Free Fire keyword handlers for high accuracy
     const kw = this.config.keywords || {};
-    if (/\b(uid|ff\s*id|game\s*id|player\s*id|id\s*bhejo)\b/i.test(textLower)) {
-      return `@${cleanAuthor} ${kw.uid || DEFAULT_CONFIG.keywords.uid}`;
-    }
-    if (/\b(sensi|sensitivity|setting|dpi|hud|fire\s*button)\b/i.test(textLower)) {
-      return `@${cleanAuthor} ${kw.sensi || DEFAULT_CONFIG.keywords.sensi}`;
-    }
-    if (/\b(custom|room|pass|password|1v1|room\s*bana)\b/i.test(textLower)) {
-      return `@${cleanAuthor} ${kw.custom || DEFAULT_CONFIG.keywords.custom}`;
-    }
-    if (/\b(giveaway|redeem|airdrop|topup|diamond|diamonds)\b/i.test(textLower)) {
-      return `@${cleanAuthor} ${kw.giveaway || DEFAULT_CONFIG.keywords.giveaway}`;
-    }
-    if (/\b(specs|pc|processor|gpu|rtx|ram)\b/i.test(textLower)) {
-      return `@${cleanAuthor} ${kw.specs || DEFAULT_CONFIG.keywords.specs}`;
+    const hasViewerUid = /\b\d{7,12}\b/.test(commentText) || /\b(request\s*bhej|add\s*kar|friend\s*request)\b/i.test(textLower);
+    let keywordReply = null;
+    if (hasViewerUid) {
+      keywordReply = "UID note kar li bhai! 🔥 Sham 6-8 PM wale live custom room me aa jana, wahi add karta hoon! 🎮🙌";
+    } else if (/\b(uid|ff\s*id|game\s*id|player\s*id|id\s*bhejo|apni\s*id)\b/i.test(textLower)) {
+      keywordReply = kw.uid || DEFAULT_CONFIG.keywords.uid;
+    } else if (/\b(sensi|sensitivity|setting|dpi|hud|fire\s*button)\b/i.test(textLower)) {
+      keywordReply = kw.sensi || DEFAULT_CONFIG.keywords.sensi;
+    } else if (/\b(custom|room|pass|password|1v1|room\s*bana)\b/i.test(textLower)) {
+      keywordReply = "🔥 Custom Room & 100 Rs Giveaway sham 6 se 8 PM IST live stream par hota hai (kabhi dopahar me bhi)! Bell icon on rakhna bhai! 🏆";
+    } else if (/\b(giveaway|redeem|airdrop|topup|diamond|diamonds)\b/i.test(textLower)) {
+      keywordReply = kw.giveaway || DEFAULT_CONFIG.keywords.giveaway;
+    } else if (/\b(specs|pc|processor|gpu|rtx|ram)\b/i.test(textLower)) {
+      keywordReply = kw.specs || DEFAULT_CONFIG.keywords.specs;
+    } else if (/^(ok+|okay|hmm+|haan|acha|nice|op)$/i.test(textLower)) {
+      keywordReply = "Done bhai! 👍🔥 Sham ko live me milte hain!";
     }
 
-    // Try Gemini AI for 100% humanized, context-aware reply
-    const apiKey = geminiService.getApiKey();
-    if (apiKey) {
+    if (keywordReply) {
+      if (isNewSubFirstComment) {
+        return `@${cleanAuthor} Subscribe karne ke liye dil se shukriya bhai (tum hamare #${subNum} subscriber ho)! ❤️ ${keywordReply}`.slice(0, 260);
+      }
+      return `@${cleanAuthor} ${keywordReply}`;
+    }
+
+    // Try Gemini / Groq AI for 100% humanized, context-aware reply
+    if (geminiService.getApiKey() || geminiService.getGroqApiKey()) {
       try {
         const streamer = this.config.streamerName || 'MOHIT-M07';
-        const prompt = `You are ${streamer}, a popular Free Fire YouTube streamer and gamer (@mohitm07liveee, Guild: MOHIT ARMY).
-A viewer commented on your YouTube video:
-Viewer: "${commentText}"
-Viewer Name: "${cleanAuthor}"
+        const handle = this.config.streamerHandle || '@mohitm07live';
+        const systemPrompt = `You are Mohit (${streamer}, ${handle}), an Indian Free Fire YouTube creator ("Your Free Fire Partner") personally replying to comments on your own videos and Shorts.
+Channel facts:
+- Main game: Garena Free Fire (story/maincharacter Shorts, 4K VFX attitude edits, 1v2 custom challenges, viral tricks, sensitivity/headshot guides, new events).
+- Live stream timings: Usually 6:00 PM to 8:00 PM IST in the evening (and sometimes afternoon/daytime) with Live Custom Rooms, 100 Rs Giveaways, and Redeem Codes.
+- Free Fire MAX Profile: IGN "MOHIT M07Live", UID: 309464498, Lv. 72 (8 Years Old ID, 58K+ Likes, CS S39 58★ Rusher), Location: Haryana, India.
+- Guild: HELLFIRE™ (Guild ID: 3056752921, Lv. 2) | Discord: discord.gg/mkHSm7mrdT | 50K Sub Milestone: 8-year-old Level 72 FF account giveaway.
+Write 100% like Mohit himself talking casually to his viewer/brother in natural Indian Hinglish (or Hindi if they wrote in Hindi).
+Never sound robotic, formal, or like customer support. Make the commenter feel personally noticed by Mohit so they stay active on the channel and live streams.`;
 
-Write a super friendly, natural, short humanized reply (1 short sentence, max 130 characters) in natural Indian Hinglish gamer slang.
+        const subInstruction = isNewSubFirstComment
+          ? `\nIMPORTANT: This viewer JUST subscribed and this is their FIRST comment! Naturally thank them for subscribing, mention that they are subscriber #${subNum} of your channel, reply to what they wrote, and invite them to stay active on streams/chat.`
+          : '';
+
+        const prompt = `Viewer "${cleanAuthor}" commented: "${commentText}"${subInstruction}
+
+Write 1 short, natural, human reply (${isNewSubFirstComment ? '12 to 28 words, max 210 chars' : '6 to 22 words, max 150 chars'}).
 Rules:
-- Sound like a real streamer talking to a brother/fan (use "bhai", "bro", "shukriya", "love you bhai", or relevant FF slang).
-- Tag the user at the start like "@${cleanAuthor} ..."
-- Keep it hyped and welcoming. No corporate speak. No hashtags.`;
+1. Do NOT include "@${cleanAuthor}" at the start (the system adds it automatically).
+2. React directly to what they actually wrote:
+   - Emoji-only (e.g. "❤️❤️❤️", "😂😂😂") -> warm, matching vibe.
+   - Place/country/city (e.g. "Nepal", "MP Ramnagar") -> give a genuine shoutout to their place.
+   - Just a name or short word (e.g. "ANUJ", "Vision dev", "Please ❤️") -> friendly personal acknowledgment.
+   - Gameplay/video praise or question -> reply specifically to their point like a real gamer.
+3. Output ONLY the reply text, no quotes, no hashtags.`;
 
-        const aiResponse = await geminiService.generateText(prompt, null, {
-          temperature: 0.75,
-          maxOutputTokens: 80
+        const aiResponse = await geminiService.generateText(prompt, systemPrompt, {
+          temperature: 0.8,
+          maxOutputTokens: 500
         });
 
         if (aiResponse) {
-          let cleaned = aiResponse.replace(/^["']|["']$/g, '').trim();
-          if (!cleaned.startsWith('@')) {
-            cleaned = `@${cleanAuthor} ${cleaned}`;
+          let body = aiResponse
+            .replace(/^["'\s]+|["'\s]+$/g, '')
+            .replace(new RegExp(`^@${cleanAuthor.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[,:\\s]*`, 'i'), '')
+            .replace(/^@[A-Za-z0-9_.-]+[,:\s]+/, '')
+            .trim();
+
+          // Guard against truncated or empty AI output (e.g. "@K", "@Md", or 1-word cutoffs)
+          const hasMeaningfulBody = body.length >= 8 && !/^@/.test(body);
+          if (hasMeaningfulBody) {
+            return `@${cleanAuthor} ${body}`.slice(0, 240);
           }
-          return cleaned.slice(0, 180);
+          console.warn(`[CommentResponder] Discarded invalid/truncated AI reply ("${aiResponse}") for "${commentText}"`);
         }
       } catch (geminiErr) {
         console.warn('[CommentResponder] Gemini generation error, using fallback template:', geminiErr.message);
       }
     }
 
-    // Natural Gamer Fallback Templates
-    const fallbacks = [
-      `@${cleanAuthor} Thanks for the support bhai! ❤️ Like aur share karte raho, agle stream me milte hain! 🔥`,
-      `@${cleanAuthor} Aree shukriya bro! 🙌 Kaisa laga gameplay? Channel subscribe karke notification on rakhna! 🎮`,
-      `@${cleanAuthor} Love you bhai! ❤️ Roz live aate hain, custom room me zaroor aana! 💥`,
-      `@${cleanAuthor} Thank you so much yaar! 🚀 Aise hi support banaye rakho, next video aur OP hogi! 🎯`,
-      `@${cleanAuthor} Bhai dil se shukriya! ❤️ Guild: MOHIT ARMY me entry ke liye stream pe active rehna! 👑`
-    ];
+    // Context-aware Natural Gamer Fallback Templates
+    if (isNewSubFirstComment) {
+      const subFallbacks = [
+        `@${cleanAuthor} Aree welcome to the family bhai! ❤️ Tum hamare #${subNum} subscriber ho — subscribe karne ke liye dil se shukriya! Live stream pe milte hain! 🔥`,
+        `@${cleanAuthor} Dil se shukriya subscribe karne ke liye bhai! 🙌 Tum hamare #${subNum} subscriber ho! Channel pe active rehna, agle stream me zaroor aana! 🎮❤️`
+      ];
+      return subFallbacks[Math.floor(Math.random() * subFallbacks.length)];
+    }
+
+    const isEmojiOnly = /^[\p{Emoji}\s]+$/u.test(commentText.trim()) && commentText.trim().length > 0;
+    const fallbacks = isEmojiOnly
+      ? [
+          `@${cleanAuthor} Dil se love you bhai! ❤️🔥`,
+          `@${cleanAuthor} Aree full vibe hai bhai! 🙌🔥`,
+          `@${cleanAuthor} Shukriya bhai itne pyaar ke liye! ❤️✨`
+        ]
+      : [
+          `@${cleanAuthor} Shukriya bhai support ke liye! ❤️🔥`,
+          `@${cleanAuthor} Aree love you bhai, agle live pe milte hain chat me! 🙌🎮`,
+          `@${cleanAuthor} Kya haal bhai! Full support banaye rakhna ❤️🚀`,
+          `@${cleanAuthor} Dil se thank you yaar, aise hi active rehna channel pe! 🔥✨`
+        ];
 
     const idx = Math.floor(Math.random() * fallbacks.length);
     return fallbacks[idx];

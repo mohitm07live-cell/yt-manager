@@ -1,6 +1,6 @@
 const fs = require('fs');
 const path = require('path');
-const { spawn, exec, execSync } = require('child_process');
+const { spawn, exec, execSync, execFileSync } = require('child_process');
 
 class VideoDownloaderService {
   constructor() {
@@ -768,8 +768,14 @@ class VideoDownloaderService {
         const mergedPath = path.join(this.downloadsDir, mergedName);
 
         try {
-          const cmd = `"${ffmpegExe}" -i "${path.join(this.downloadsDir, videoFrag)}" -i "${path.join(this.downloadsDir, audioFrag)}" -c:v copy -c:a aac "${mergedPath}" -y`;
-          execSync(cmd, { stdio: 'ignore' });
+          execFileSync(ffmpegExe, [
+            '-i', path.join(this.downloadsDir, videoFrag),
+            '-i', path.join(this.downloadsDir, audioFrag),
+            '-c:v', 'copy',
+            '-c:a', 'aac',
+            mergedPath,
+            '-y'
+          ], { stdio: 'ignore' });
           if (fs.existsSync(mergedPath)) {
             finalMatch = mergedName;
             // Clean up fragments
