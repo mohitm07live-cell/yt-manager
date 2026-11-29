@@ -23,6 +23,11 @@ DesktopOverlay.exe
 scratch/
 .system_generated/
 *.log
+data/comment_reply_history.json
+data/comment_reply_logs.json
+
+# Build Archives
+*.zip
 
 # OS Generated Files
 .DS_Store
