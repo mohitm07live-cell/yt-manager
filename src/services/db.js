@@ -719,7 +719,37 @@ class Database {
     };
   }
 
-  syncSubscribers(fetchedList = []) {
+  hasNotifiedSubscriberForStream(broadcastId, channelId) {
+    if (!broadcastId || !channelId) return false;
+    const map = this.data.notifiedSubscribersByStream;
+    if (!map || !Array.isArray(map[broadcastId])) return false;
+    return map[broadcastId].includes(channelId);
+  }
+
+  markSubscriberNotifiedForStream(broadcastId, channelId) {
+    if (!broadcastId || !channelId) return;
+    if (!this.data.notifiedSubscribersByStream || typeof this.data.notifiedSubscribersByStream !== 'object') {
+      this.data.notifiedSubscribersByStream = {};
+    }
+    if (!Array.isArray(this.data.notifiedSubscribersByStream[broadcastId])) {
+      this.data.notifiedSubscribersByStream[broadcastId] = [];
+    }
+    const list = this.data.notifiedSubscribersByStream[broadcastId];
+    if (!list.includes(channelId)) {
+      list.push(channelId);
+      // Keep only the most recent 20 streams to bound database size
+      const keys = Object.keys(this.data.notifiedSubscribersByStream);
+      if (keys.length > 20) {
+        for (const oldKey of keys.slice(0, keys.length - 20)) {
+          delete this.data.notifiedSubscribersByStream[oldKey];
+        }
+      }
+      this.save();
+    }
+  }
+
+  syncSubscribers(fetchedList = [], options = {}) {
+    const { partial = false } = options;
     if (!this.data.subscribers) this.data.subscribers = [];
     if (!this.data.subscriberEvents) this.data.subscriberEvents = [];
 
@@ -747,7 +777,7 @@ class Database {
           name: item.name,
           avatar: item.avatar,
           description: item.description,
-          subscribedAt: item.subscribedAt || now,
+          subscribedAt: item.subscribedAt || null,
           status: 'active',
           firstDetected: now,
           unsubscribedAt: null
@@ -789,8 +819,8 @@ class Database {
     }
 
     // 2. Detect Unsubscribers (Previously active, but missing from new fetched list)
-    // Only detect if fetchedList has items to prevent false positives during empty queries
-    if (fetchedList.length > 0) {
+    // Only detect on full syncs (not partial 1-page live stream polls) to prevent false positives
+    if (!partial && fetchedList.length > 0) {
       for (const sub of this.data.subscribers) {
         if (sub.status === 'active' && !fetchedChannelIds.has(sub.channelId)) {
           sub.status = 'unsubscribed';

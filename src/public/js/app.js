@@ -6094,15 +6094,33 @@ async function fetchCommentResponderConfig() {
     if (crIntervalInput) crIntervalInput.value = data.checkIntervalMinutes || 5;
     if (crDailyLimitInput) crDailyLimitInput.value = data.dailyLimit || 40;
     if (crStreamerNameInput) crStreamerNameInput.value = data.streamerName || 'MOHIT-M07';
-    if (crGuildNameInput) crGuildNameInput.value = data.guildName || 'MOHIT ARMY';
+    if (crGuildNameInput) crGuildNameInput.value = data.guildName || 'HELLFIRE™';
+
+    const crFFStatus = document.getElementById('crFFStatus');
+    if (crFFStatus) {
+      if (data.enabled) {
+        crFFStatus.textContent = 'TRAINED & ACTIVE';
+        crFFStatus.style.color = '#10b981';
+      } else {
+        crFFStatus.textContent = 'PAUSED';
+        crFFStatus.style.color = '#f59e0b';
+      }
+    }
 
     if (data.stats) {
       if (crTotalReplied) crTotalReplied.textContent = data.stats.totalReplied || 0;
       if (crTodayCount) crTodayCount.innerHTML = `${data.stats.todayCount || 0} <small style="font-size: 13px; color: var(--text-muted);">/ ${data.dailyLimit || 40} limit</small>`;
       if (crDailyLimitText) crDailyLimitText.textContent = `/ ${data.dailyLimit || 40} limit`;
-      if (crLastScan && data.stats.lastRunAt) {
-        const d = new Date(data.stats.lastRunAt);
-        crLastScan.textContent = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      if (crLastScan) {
+        if (data.stats.lastError) {
+          crLastScan.textContent = 'Error';
+          crLastScan.title = data.stats.lastError;
+        } else if (data.stats.lastRunAt) {
+          const d = new Date(data.stats.lastRunAt);
+          crLastScan.textContent = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        } else {
+          crLastScan.textContent = 'Not yet';
+        }
       }
     }
   } catch (err) {
@@ -6201,20 +6219,27 @@ document.getElementById('crTriggerScanBtn')?.addEventListener('click', async () 
   try {
     const res = await fetch('/api/comment-responder/trigger-scan', { method: 'POST' });
     const data = await res.json();
-    if (data.success) {
-      showToast('🚀 Comment scan initiated! Checking new channel comments...', 'success', 'Scanning Comments');
-      setTimeout(() => {
-        fetchCommentResponderConfig();
-        fetchCommentResponderLogs();
-      }, 4000);
+    if (data.skipped) {
+      showToast(`⚠️ Scan skipped: ${data.reason || data.message}`, true);
+    } else if (data.error && !data.replied) {
+      showToast(`❌ Scan error: ${data.error}`, true);
+    } else if (data.success) {
+      showToast(`✅ ${data.message || 'Comment scan completed!'}`, 'success', 'Scan Complete');
+    } else {
+      showToast(`❌ Scan failed: ${data.error || 'Unknown error'}`, true);
     }
+    await fetchCommentResponderConfig();
+    await fetchCommentResponderLogs();
   } catch (e) {
     showToast('Scan error: ' + e.message, true);
   } finally {
-    setTimeout(() => {
-      if (btn) btn.disabled = false;
-      if (icon) icon.classList.remove('fa-spin');
-    }, 2000);
+    if (btn) btn.disabled = false;
+    if (icon) icon.classList.remove('fa-spin');
   }
+});
+
+socket.on('commentReplied', () => {
+  fetchCommentResponderConfig();
+  fetchCommentResponderLogs();
 });
 

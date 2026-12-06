@@ -39,12 +39,24 @@ class AutoCommentResponderService extends EventEmitter {
     this.replyLogs = this.loadLogs();
     this.intervalTimer = null;
     this.isProcessing = false;
+    const todayDate = this.getTodayDate();
+    const persistedTodayCount = this.replyLogs.filter(log => {
+      if (!log?.repliedAt) return false;
+      const d = new Date(log.repliedAt).toLocaleDateString('en-IN', {
+        timeZone: 'Asia/Kolkata',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit'
+      });
+      return d === todayDate;
+    }).length;
+
     this.stats = {
       totalReplied: this.repliedCommentIds.size,
       lastRunAt: null,
       lastError: null,
-      todayCount: 0,
-      todayDate: this.getTodayDate()
+      todayCount: persistedTodayCount,
+      todayDate
     };
   }
 
@@ -148,10 +160,13 @@ class AutoCommentResponderService extends EventEmitter {
   }
 
   updateConfig(updates) {
+    const prevInterval = this.config.checkIntervalMinutes;
     const updated = this.saveConfig(updates);
-    if (this.config.enabled && !this.intervalTimer) {
-      this.start();
-    } else if (!this.config.enabled && this.intervalTimer) {
+    if (this.config.enabled) {
+      if (!this.intervalTimer || prevInterval !== this.config.checkIntervalMinutes) {
+        this.start();
+      }
+    } else if (this.intervalTimer) {
       this.stop();
     }
     return this.getConfig();
@@ -181,12 +196,26 @@ class AutoCommentResponderService extends EventEmitter {
   /**
    * Main scan & reply routine
    */
-  async processChannelComments() {
-    if (!this.config.enabled || this.isProcessing) return;
+  async processChannelComments(options = {}) {
+    const { force = false, maxReplies = null } = options;
+    const cycleReplyLimit = maxReplies !== null ? maxReplies : (this.config.maxRepliesPerCycle || 5);
+    if (!force && !this.config.enabled) {
+      return { success: false, skipped: true, reason: 'Auto-Responder is paused' };
+    }
+    if (this.isProcessing) {
+      return { success: false, skipped: true, reason: 'Scan already in progress' };
+    }
 
+    if (!auth.isAuthenticated()) {
+      this.stats.lastError = 'Not authenticated with YouTube.';
+      return { success: false, skipped: true, reason: this.stats.lastError };
+    }
     const authClient = auth.getOAuthClient();
-    if (!authClient || !authClient.credentials || !authClient.credentials.access_token) {
-      return;
+
+    const quotaInfo = db.getQuotaInfo();
+    if (quotaInfo.isExceeded) {
+      this.stats.lastError = 'YouTube API daily quota exceeded.';
+      return { success: false, skipped: true, reason: this.stats.lastError };
     }
 
     const today = this.getTodayDate();
@@ -197,32 +226,37 @@ class AutoCommentResponderService extends EventEmitter {
 
     if (this.stats.todayCount >= (this.config.dailyLimit || 40)) {
       console.log(`[CommentResponder] Daily limit of ${this.config.dailyLimit} reached. Skipping cycle.`);
-      return;
+      return { success: false, skipped: true, reason: `Daily limit of ${this.config.dailyLimit} reached` };
     }
 
     this.isProcessing = true;
     this.stats.lastRunAt = new Date().toISOString();
+    this.stats.lastError = null;
+
+    let scannedCount = 0;
+    let repliedThisCycle = 0;
+    let historyDirty = false;
 
     try {
       const channelInfo = db.getChannelInfo() || {};
       const channelId = channelInfo.id;
       if (!channelId) {
-        this.isProcessing = false;
-        return;
+        this.stats.lastError = 'Channel ID not found. Please reconnect YouTube account.';
+        return { success: false, skipped: true, reason: this.stats.lastError };
       }
 
       const threads = await youtubeService.fetchCommentThreads(authClient, {
         channelId: channelId,
-        maxResults: 20,
+        maxResults: 50,
         order: 'time'
       });
+      scannedCount = threads.length;
 
-      let repliedThisCycle = 0;
       const myChannelTitle = (channelInfo.title || 'MOHIT-M07').toLowerCase();
       const myCustomUrl = (channelInfo.customUrl || '').replace(/^@+/, '').toLowerCase();
 
       for (const thread of threads) {
-        if (repliedThisCycle >= (this.config.maxRepliesPerCycle || 5)) break;
+        if (repliedThisCycle >= cycleReplyLimit) break;
         if (this.stats.todayCount >= (this.config.dailyLimit || 40)) break;
 
         const topComment = thread.snippet?.topLevelComment;
@@ -231,21 +265,36 @@ class AutoCommentResponderService extends EventEmitter {
         const commentId = topComment.id;
         if (this.repliedCommentIds.has(commentId)) continue;
 
+        if (thread.snippet?.canReply === false) {
+          this.repliedCommentIds.add(commentId);
+          historyDirty = true;
+          continue;
+        }
+
         const snippet = topComment.snippet || {};
         const authorName = snippet.authorDisplayName || 'Viewer';
+        const cleanAuthorForLog = String(authorName).replace(/^@+/, '').trim() || 'Viewer';
         const authorChannelId = snippet.authorChannelId?.value || '';
         const rawCommentText = snippet.textOriginal || snippet.textDisplay || '';
         const commentText = rawCommentText.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 
+        if (!commentText) {
+          this.repliedCommentIds.add(commentId);
+          historyDirty = true;
+          continue;
+        }
+
         // 1. Skip if it's streamer's own comment
         if (authorChannelId === channelId) {
           this.repliedCommentIds.add(commentId);
+          historyDirty = true;
           continue;
         }
 
         const lowerAuthor = authorName.toLowerCase();
         if (lowerAuthor.includes(myChannelTitle) || (myCustomUrl && lowerAuthor.includes(myCustomUrl))) {
           this.repliedCommentIds.add(commentId);
+          historyDirty = true;
           continue;
         }
 
@@ -263,6 +312,7 @@ class AutoCommentResponderService extends EventEmitter {
 
         if (hasOurReply) {
           this.repliedCommentIds.add(commentId);
+          historyDirty = true;
           continue;
         }
 
@@ -280,6 +330,7 @@ class AutoCommentResponderService extends EventEmitter {
           await youtubeService.replyToComment(authClient, commentId, replyText);
           
           this.repliedCommentIds.add(commentId);
+          historyDirty = true;
           this.saveHistory();
 
           const logItem = {
@@ -303,7 +354,7 @@ class AutoCommentResponderService extends EventEmitter {
 
           db.addLog({
             type: 'system',
-            message: `🤖 Auto-Replied to comment by @${authorName}: "${replyText}"`
+            message: `🤖 Auto-Replied to comment by @${cleanAuthorForLog}: "${replyText}"`
           });
 
           this.emit('commentReplied', logItem);
@@ -313,13 +364,48 @@ class AutoCommentResponderService extends EventEmitter {
         } catch (postErr) {
           console.error(`[CommentResponder] Failed to post reply to comment ${commentId}:`, postErr.message);
           this.stats.lastError = postErr.message;
-          break; // Stop cycle if quota hit or auth error
+
+          const errMsgLower = String(postErr.message || '').toLowerCase();
+          const isFatalCycleErr =
+            postErr.code === 401 ||
+            errMsgLower.includes('quota') ||
+            errMsgLower.includes('unauthorized') ||
+            errMsgLower.includes('invalid_grant');
+
+          if (isFatalCycleErr) {
+            break; // Stop cycle if quota hit or auth error
+          }
+
+          // Per-comment permanent failures (deleted, comments disabled, etc.) shouldn't block other comments
+          if (postErr.code === 404 || errMsgLower.includes('disabled') || errMsgLower.includes('notfound')) {
+            this.repliedCommentIds.add(commentId);
+            historyDirty = true;
+          }
         }
       }
+
+      if (historyDirty) {
+        this.saveHistory();
+      }
+
+      return {
+        success: true,
+        skipped: false,
+        scanned: scannedCount,
+        replied: repliedThisCycle,
+        error: this.stats.lastError
+      };
 
     } catch (cycleErr) {
       console.error('[CommentResponder] Error in comment processing cycle:', cycleErr.message);
       this.stats.lastError = cycleErr.message;
+      return {
+        success: false,
+        skipped: false,
+        scanned: scannedCount,
+        replied: repliedThisCycle,
+        error: cycleErr.message
+      };
     } finally {
       this.isProcessing = false;
     }
@@ -383,7 +469,7 @@ class AutoCommentResponderService extends EventEmitter {
       keywordReply = kw.giveaway || DEFAULT_CONFIG.keywords.giveaway;
     } else if (/\b(specs|pc|processor|gpu|rtx|ram)\b/i.test(textLower)) {
       keywordReply = kw.specs || DEFAULT_CONFIG.keywords.specs;
-    } else if (/^(ok+|okay|hmm+|haan|acha|nice|op)$/i.test(textLower)) {
+    } else if (/^(ok+|okay|hmm+|haan|acha)$/i.test(textLower)) {
       keywordReply = "Done bhai! 👍🔥 Sham ko live me milte hain!";
     }
 

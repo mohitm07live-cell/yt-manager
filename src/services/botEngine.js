@@ -25,6 +25,8 @@ class BotEngine extends EventEmitter {
     this.userCooldowns = new Map(); // userId+cmd -> timestamp
     this.chatLinesSinceLastTimer = 0;
     this.streamStartTime = null;
+    this.lastSubscriberPollTime = 0;
+    this.pendingAlertTimeouts = new Set();
     this.io = null; // Socket.io instance
 
     // === ANTI-SPAM SELF-LOOP PROTECTION ===
@@ -68,8 +70,88 @@ class BotEngine extends EventEmitter {
     this.startTimers();
   }
 
+  clearPendingAlerts() {
+    for (const timeoutId of this.pendingAlertTimeouts) {
+      clearTimeout(timeoutId);
+    }
+    this.pendingAlertTimeouts.clear();
+  }
+
+  /**
+   * Trigger live subscriber alerts ONLY for users who subscribed AFTER the
+   * currently running live stream started, and at most once per stream.
+   */
+  processLiveSubscriberAlerts(subscribersList = [], authClient = null) {
+    if (!this.isRunning || !this.currentBroadcast?.id || !this.currentBroadcast?.liveChatId || !this.streamStartTime) {
+      return [];
+    }
+
+    const alertsConfig = db.getAlertsConfig();
+    if (!alertsConfig?.subscriberAlert?.enabled) {
+      return [];
+    }
+
+    const streamStartMs = this.streamStartTime.getTime();
+    if (Number.isNaN(streamStartMs)) {
+      return [];
+    }
+
+    const broadcastId = this.currentBroadcast.id;
+    const eligible = [];
+
+    for (const sub of subscribersList) {
+      if (!sub || !sub.channelId || !sub.subscribedAt) continue;
+
+      const subTimeMs = new Date(sub.subscribedAt).getTime();
+      if (Number.isNaN(subTimeMs) || subTimeMs < streamStartMs) {
+        // Subscribed BEFORE the current live stream started — never notify!
+        continue;
+      }
+
+      if (db.hasNotifiedSubscriberForStream(broadcastId, sub.channelId)) {
+        // Already notified during this live stream
+        continue;
+      }
+
+      // Mark immediately before scheduling so concurrent polls/syncs don't double-fire
+      db.markSubscriberNotifiedForStream(broadcastId, sub.channelId);
+      eligible.push(sub);
+    }
+
+    if (eligible.length === 0) {
+      return [];
+    }
+
+    // Fire oldest-eligible first so chat/OBS alerts follow subscription order
+    eligible.sort((a, b) => new Date(a.subscribedAt).getTime() - new Date(b.subscribedAt).getTime());
+
+    console.log(`[BotEngine] 🔔 Triggering ${eligible.length} live subscriber alert(s) (subscribed after ${this.streamStartTime.toISOString()}).`);
+
+    let delay = 0;
+    for (const newSub of eligible) {
+      const timeoutId = setTimeout(async () => {
+        this.pendingAlertTimeouts.delete(timeoutId);
+        if (!this.isRunning || this.currentBroadcast?.id !== broadcastId) return;
+        try {
+          await this.triggerLiveAlert('subscriber', {
+            user: newSub.name || 'New Subscriber',
+            channelId: newSub.channelId,
+            avatar: newSub.avatar
+          }, authClient, false);
+        } catch (e) {
+          console.error('[BotEngine] Error firing live sub alert:', e.message);
+        }
+      }, delay);
+      this.pendingAlertTimeouts.add(timeoutId);
+      delay += 2500;
+    }
+
+    return eligible;
+  }
+
   stop() {
     this.isRunning = false;
+    this.clearPendingAlerts();
     if (this.pollTimeout) {
       clearTimeout(this.pollTimeout);
       this.pollTimeout = null;
@@ -84,6 +166,8 @@ class BotEngine extends EventEmitter {
     db.updateBotSettings(settings);
 
     this.currentBroadcast = null;
+    this.streamStartTime = null;
+    this.lastSubscriberPollTime = 0;
     this.nextPageToken = null;
     this.processedMessageIds.clear();
 
@@ -117,11 +201,10 @@ class BotEngine extends EventEmitter {
         this.currentBroadcast = await youtube.findActiveBroadcast(authClient, settings.manualVideoId);
         
         if (this.currentBroadcast && this.currentBroadcast.liveChatId) {
-          if (this.currentBroadcast.publishedAt) {
-            this.streamStartTime = new Date(this.currentBroadcast.publishedAt);
-          } else {
-            this.streamStartTime = new Date();
-          }
+          const startRaw = this.currentBroadcast.actualStartTime || this.currentBroadcast.publishedAt;
+          const parsedStart = startRaw ? new Date(startRaw) : new Date();
+          this.streamStartTime = Number.isNaN(parsedStart.getTime()) ? new Date() : parsedStart;
+          this.lastSubscriberPollTime = 0;
 
           // ✅ Tell AI responder which stream we're connected to
           // This ensures per-stream welcomed tracking:
@@ -203,51 +286,27 @@ class BotEngine extends EventEmitter {
         }).catch(() => {});
       }
 
-      // UNIFIED SUBSCRIBER NOTIFICATION (every ~45-60s, every 15 polls)
-      // Checks new public subscribers and triggers live OBS alert popups
-      if (this.pollCount % 15 === 0) {
-        youtube.fetchSubscribers(authClient).then(fetchedList => {
+      // UNIFIED SUBSCRIBER NOTIFICATION (every 60s, max 1-2 pages stopping at streamStartTime)
+      // Triggers live OBS/chat alerts ONLY for users who subscribed AFTER the active live stream started
+      const nowSubPoll = Date.now();
+      if (nowSubPoll - (this.lastSubscriberPollTime || 0) >= 60000) {
+        this.lastSubscriberPollTime = nowSubPoll;
+        const targetBroadcastId = this.currentBroadcast.id;
+        const streamStartMs = this.streamStartTime ? this.streamStartTime.getTime() : nowSubPoll;
+
+        youtube.fetchSubscribers(authClient, {
+          maxPages: 2,
+          maxItems: 100,
+          stopBeforeMs: streamStartMs
+        }).then(fetchedList => {
+          if (!this.isRunning || this.currentBroadcast?.id !== targetBroadcastId) return;
           if (Array.isArray(fetchedList) && fetchedList.length > 0) {
-            const syncResult = db.syncSubscribers(fetchedList);
+            const syncResult = db.syncSubscribers(fetchedList, { partial: true });
 
-            // 2. Fire Live Alert for NEW Subscribers
-            if (syncResult && syncResult.newSubscribers && syncResult.newSubscribers.length > 0) {
-              console.log(`[BotEngine] 🔔 Detected ${syncResult.newSubscribers.length} new subscriber(s)! Triggering alerts...`);
-              let delay = 0;
-              for (const newSub of syncResult.newSubscribers) {
-                setTimeout(async () => {
-                  try {
-                    await this.triggerLiveAlert('subscriber', {
-                      user: newSub.name || 'New Subscriber',
-                      channelId: newSub.channelId,
-                      avatar: newSub.avatar
-                    }, authClient, false);
-                  } catch (e) {
-                    console.error('[BotEngine] Error firing live sub alert:', e.message);
-                  }
-                }, delay);
-                delay += 2500;
-              }
-            }
+            // Fire Live Alert ONLY for subscribers who subscribed after this live stream started
+            this.processLiveSubscriberAlerts(fetchedList, authClient);
 
-            // 3. Fire Live Alert for Unsubscribed (if enabled)
-            const alertsConfig = db.getAlertsConfig();
-            if (alertsConfig?.unsubscriberAlert?.enabled && syncResult?.lostSubscribers?.length > 0) {
-              let delay = (syncResult.newSubscribers?.length || 0) * 2500 + 1000;
-              for (const lostSub of syncResult.lostSubscribers) {
-                setTimeout(async () => {
-                  try {
-                    await this.triggerLiveAlert('unsubscriber', {
-                      user: lostSub.name || 'Viewer',
-                      channelId: lostSub.channelId
-                    }, authClient, false);
-                  } catch (e) {}
-                }, delay);
-                delay += 2000;
-              }
-            }
-
-            // 4. Broadcast updated subscriber list
+            // Broadcast updated subscriber list
             this.broadcast('subscribersSynced', {
               stats: db.getSubscriberStats(),
               syncResult
@@ -314,7 +373,10 @@ class BotEngine extends EventEmitter {
       // If live chat ended or broadcast went offline
       if (err.code === 404 || err.message?.includes('liveChatEnded') || err.message?.includes('chatEnded')) {
         console.log('[BotEngine] Live stream chat ended or stream offline. Returning to standby mode.');
+        this.clearPendingAlerts();
         this.currentBroadcast = null;
+        this.streamStartTime = null;
+        this.lastSubscriberPollTime = 0;
         this.nextPageToken = null;
         this.broadcast('streamStatus', {
           live: false,

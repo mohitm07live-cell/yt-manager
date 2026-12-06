@@ -199,12 +199,14 @@ class YouTubeService {
             // Only use if currently live or has active live chat
             if (liveContent === 'live' || item.liveStreamingDetails?.activeLiveChatId) {
               const liveChatId = item.liveStreamingDetails?.activeLiveChatId;
+              const actualStartTime = item.liveStreamingDetails?.actualStartTime || null;
               const result = {
                 id: item.id,
                 title: item.snippet.title,
                 liveChatId: liveChatId || null,
                 status: liveContent || 'live',
-                publishedAt: item.snippet.publishedAt,
+                actualStartTime,
+                publishedAt: actualStartTime || item.snippet.publishedAt,
                 concurrentViewers: parseInt(item.liveStreamingDetails?.concurrentViewers || 0, 10),
                 likeCount: parseInt(item.statistics?.likeCount || 0, 10),
                 viewCount: parseInt(item.statistics?.viewCount || 0, 10),
@@ -237,6 +239,7 @@ class YouTubeService {
         
         let likeCount = 0;
         let concurrentViewers = 0;
+        let videoActualStartTime = null;
         try {
           db.recordQuotaUsage(1, 'broadcastList');
           const vRes = await youtube.videos.list({
@@ -247,15 +250,18 @@ class YouTubeService {
             const vItem = vRes.data.items[0];
             likeCount = parseInt(vItem.statistics?.likeCount || 0, 10);
             concurrentViewers = parseInt(vItem.liveStreamingDetails?.concurrentViewers || 0, 10);
+            videoActualStartTime = vItem.liveStreamingDetails?.actualStartTime || null;
           }
         } catch (e) {}
 
+        const actualStartTime = broadcast.snippet.actualStartTime || videoActualStartTime || null;
         const result = {
           id: broadcast.id,
           title: broadcast.snippet.title,
           liveChatId: broadcast.snippet.liveChatId,
           status: 'live',
-          publishedAt: broadcast.snippet.actualStartTime || broadcast.snippet.publishedAt,
+          actualStartTime,
+          publishedAt: actualStartTime || broadcast.snippet.publishedAt,
           likeCount,
           concurrentViewers,
           isManual: false
@@ -466,9 +472,17 @@ class YouTubeService {
   }
 
   /**
-   * Fetch subscribers with quota tracking and batching
+   * Fetch subscribers with quota tracking, pagination limits, and early cutoff
+   * @param {object} authClient
+   * @param {object} options - { maxPages = 10, maxItems = 500, stopBeforeMs = null }
    */
-  async fetchSubscribers(authClient) {
+  async fetchSubscribers(authClient, options = {}) {
+    const {
+      maxPages = 10,
+      maxItems = 500,
+      stopBeforeMs = null
+    } = options;
+
     const quotaInfo = db.getQuotaInfo();
     if (quotaInfo.isExceeded) {
       throw new Error('YouTube API Quota exceeded. Cannot sync subscribers right now.');
@@ -477,6 +491,7 @@ class YouTubeService {
     const youtube = this.getYoutubeClient(authClient);
     const subscribers = [];
     let pageToken = '';
+    let pagesFetched = 0;
 
     try {
       do {
@@ -491,21 +506,42 @@ class YouTubeService {
         }
 
         const res = await youtube.subscriptions.list(params);
-        if (res.data.items && res.data.items.length > 0) {
-          for (const item of res.data.items) {
-            const subSnippet = item.subscriberSnippet;
-            subscribers.push({
-              id: item.id,
-              channelId: subSnippet?.channelId || item.snippet?.resourceId?.channelId,
-              name: subSnippet?.title || item.snippet?.title || 'Subscriber',
-              description: subSnippet?.description || '',
-              avatar: subSnippet?.thumbnails?.default?.url || '',
-              subscribedAt: item.snippet?.publishedAt || new Date().toISOString()
-            });
+        pagesFetched += 1;
+
+        const items = res.data.items || [];
+        const pageSubs = [];
+        for (const item of items) {
+          const subSnippet = item.subscriberSnippet;
+          const subObj = {
+            id: item.id,
+            channelId: subSnippet?.channelId || item.snippet?.resourceId?.channelId,
+            name: subSnippet?.title || item.snippet?.title || 'Subscriber',
+            description: subSnippet?.description || '',
+            avatar: subSnippet?.thumbnails?.default?.url || '',
+            subscribedAt: item.snippet?.publishedAt || null
+          };
+          pageSubs.push(subObj);
+          subscribers.push(subObj);
+        }
+
+        pageToken = res.data.nextPageToken;
+
+        // Early cutoff: if caller provided stopBeforeMs (e.g. stream start time)
+        // and the page is reverse-chronological with items older than stopBeforeMs, stop paging.
+        if (stopBeforeMs && pageSubs.length > 0 && pageToken) {
+          const validTimes = pageSubs
+            .map(s => (s.subscribedAt ? new Date(s.subscribedAt).getTime() : NaN))
+            .filter(t => !Number.isNaN(t));
+          if (validTimes.length > 0) {
+            const firstMs = validTimes[0];
+            const lastMs = validTimes[validTimes.length - 1];
+            const isReverseChrono = firstMs >= lastMs;
+            if (isReverseChrono && lastMs < stopBeforeMs) {
+              break;
+            }
           }
         }
-        pageToken = res.data.nextPageToken;
-      } while (pageToken && subscribers.length < 500);
+      } while (pageToken && pagesFetched < maxPages && subscribers.length < maxItems);
     } catch (err) {
       this.handleApiError(err, 'Subscriber Sync Query');
       throw err;
@@ -577,12 +613,17 @@ class YouTubeService {
    * Fetch recent comments for a channel or specific video using commentThreads.list
    */
   async fetchCommentThreads(authClient, options = {}) {
+    const quotaInfo = db.getQuotaInfo();
+    if (quotaInfo.isExceeded) {
+      throw new Error('YouTube API Quota exceeded. Cannot fetch comments right now.');
+    }
+
     const youtube = this.getYoutubeClient(authClient);
     try {
       db.recordQuotaUsage(1, 'commentThreads.list');
       const params = {
         part: ['snippet', 'replies'],
-        maxResults: options.maxResults || 20,
+        maxResults: options.maxResults || 50,
         order: options.order || 'time', // time or relevance
         textFormat: 'plainText'
       };
@@ -605,6 +646,11 @@ class YouTubeService {
    * Post a reply to an existing comment using comments.insert
    */
   async replyToComment(authClient, parentId, text) {
+    const quotaInfo = db.getQuotaInfo();
+    if (quotaInfo.isExceeded) {
+      throw new Error('YouTube API Quota exceeded. Cannot post comment reply right now.');
+    }
+
     const youtube = this.getYoutubeClient(authClient);
     try {
       db.recordQuotaUsage(50, 'comments.insert');

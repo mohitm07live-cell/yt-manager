@@ -61,6 +61,9 @@ videoDownloaderService.setSocketIO(io);
 db.setQuotaChangeListener((quota) => {
   io.emit('quotaUpdated', quota);
 });
+autoCommentResponderService.on('commentReplied', (logItem) => {
+  io.emit('commentReplied', logItem);
+});
 
 // Sync Official Discord and Instagram Links
 try {
@@ -391,8 +394,8 @@ app.post('/api/subscribers/sync', async (req, res) => {
 
   try {
     const authClient = auth.getOAuthClient();
-    const fetchedList = await youtube.fetchSubscribers(authClient);
-    const syncResult = db.syncSubscribers(fetchedList);
+    const fetchedList = await youtube.fetchSubscribers(authClient, { maxPages: 10, maxItems: 500 });
+    const syncResult = db.syncSubscribers(fetchedList, { partial: false });
 
     // Refresh official channel subscriber count + net changes
     const updatedChannel = await auth.fetchChannelInfo();
@@ -416,40 +419,26 @@ app.post('/api/subscribers/sync', async (req, res) => {
       message: `Synced ${fetchedList.length} public subscribers. Channel Total: ${targetSubs} (New: +${syncResult.newCount}, Unsubscribed: -${syncResult.lostCount})`
     });
 
-    // 🔔 FIRE LIVE ALERT for each NEW subscriber detected
-    if (syncResult.newSubscribers && syncResult.newSubscribers.length > 0) {
-      // Fire alerts with a small delay between each to avoid spam
-      let delay = 0;
-      for (const newSub of syncResult.newSubscribers) {
-        setTimeout(async () => {
-          try {
-            await botEngine.triggerLiveAlert('subscriber', {
-              user: newSub.name || 'New Subscriber',
-              channelId: newSub.channelId,
-              avatar: newSub.avatar
-            }, authClient, false);
-          } catch (e) {
-            console.error('[SubAlert] Error firing subscriber alert:', e.message);
-          }
-        }, delay);
-        delay += 2500; // 2.5 second gap between each alert if multiple new subs
-      }
-    }
+    // 🔔 FIRE LIVE ALERT ONLY for subscribers who subscribed AFTER the current live stream started
+    if (botEngine.isRunning && botEngine.currentBroadcast?.liveChatId && botEngine.streamStartTime) {
+      botEngine.processLiveSubscriberAlerts(fetchedList, authClient);
 
-    // 🔔 FIRE LIVE ALERT for each UNSUBSCRIBED user detected
-    const alertsConfig = db.getAlertsConfig();
-    if (alertsConfig?.unsubscriberAlert?.enabled && syncResult.lostSubscribers && syncResult.lostSubscribers.length > 0) {
-      let delay = syncResult.newSubscribers.length * 2500 + 1000;
-      for (const lostSub of syncResult.lostSubscribers) {
-        setTimeout(async () => {
-          try {
-            await botEngine.triggerLiveAlert('unsubscriber', {
-              user: lostSub.name || 'Viewer',
-              channelId: lostSub.channelId
-            }, authClient, false);
-          } catch (e) {}
-        }, delay);
-        delay += 2000;
+      // 🔔 FIRE LIVE ALERT for each UNSUBSCRIBED user detected (only while live)
+      const alertsConfig = db.getAlertsConfig();
+      if (alertsConfig?.unsubscriberAlert?.enabled && syncResult.lostSubscribers && syncResult.lostSubscribers.length > 0) {
+        let delay = 2500;
+        for (const lostSub of syncResult.lostSubscribers) {
+          setTimeout(async () => {
+            if (!botEngine.isRunning || !botEngine.currentBroadcast?.liveChatId) return;
+            try {
+              await botEngine.triggerLiveAlert('unsubscriber', {
+                user: lostSub.name || 'Viewer',
+                channelId: lostSub.channelId
+              }, authClient, false);
+            } catch (e) {}
+          }, delay);
+          delay += 2000;
+        }
       }
     }
 
@@ -910,8 +899,14 @@ app.post('/api/comment-responder/config', (req, res) => {
 
 app.post('/api/comment-responder/trigger-scan', async (req, res) => {
   try {
-    autoCommentResponderService.processChannelComments().catch(() => {});
-    res.json({ success: true, message: 'Comment scan cycle initiated' });
+    const result = await autoCommentResponderService.processChannelComments({ force: true });
+    res.json({
+      success: result.success !== false,
+      ...result,
+      message: result.skipped
+        ? result.reason
+        : `Scanned ${result.scanned || 0} comments, replied to ${result.replied || 0}`
+    });
   } catch (e) {
     res.status(500).json({ success: false, error: e.message });
   }
