@@ -853,6 +853,8 @@ class ShortsAutoSyncService {
       throw new Error('YouTube API did not return an uploaded video ID.');
     }
 
+    db.recordQuotaUsage(1600, 'videos.insert');
+
     return {
       uploadedId,
       uploadedUrl: `https://www.youtube.com/shorts/${uploadedId}`,

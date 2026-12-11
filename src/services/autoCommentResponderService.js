@@ -14,7 +14,7 @@ const DEFAULT_CONFIG = {
   enabled: true,
   checkIntervalMinutes: 5,        // Scan channel comments every 5 mins
   maxRepliesPerCycle: 5,          // Avoid burning quota (comments.insert is 50 quota units)
-  dailyLimit: 40,                 // Max auto-replies in 24 hours
+  dailyLimit: 80,                 // Max auto-replies in 24 hours (80 * 50 = 4000 quota units)
   freeFireTrained: true,          // Use Free Fire specialized persona & knowledge
   streamerName: 'MOHIT-M07',
   streamerHandle: '@mohitm07live',

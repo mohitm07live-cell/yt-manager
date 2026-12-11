@@ -232,8 +232,8 @@ class BotEngine extends EventEmitter {
             live: false,
             message: 'No active live stream detected on your channel.'
           });
-          // Wait 60 seconds before checking for live broadcast again to conserve quota
-          this.pollTimeout = setTimeout(() => this.pollLoop(), 60000);
+          // Wait 5 minutes before checking for live broadcast again to conserve quota when offline
+          this.pollTimeout = setTimeout(() => this.pollLoop(), 300000);
           return;
         }
       }
@@ -322,6 +322,24 @@ class BotEngine extends EventEmitter {
         this.nextPageToken
       );
 
+      // If YouTube reports the live chat has gone offline, stop polling chat immediately
+      if (chatData.offlineAt) {
+        console.log('[BotEngine] Live stream chat went offline (offlineAt received). Returning to standby mode.');
+        this.clearPendingAlerts();
+        this.currentBroadcast = null;
+        this.streamStartTime = null;
+        this.lastSubscriberPollTime = 0;
+        this.nextPageToken = null;
+        this.broadcast('streamStatus', {
+          live: false,
+          message: 'Stream ended. Waiting for next live broadcast.'
+        });
+        if (this.isRunning) {
+          this.pollTimeout = setTimeout(() => this.pollLoop(), 300000);
+        }
+        return;
+      }
+
       this.nextPageToken = chatData.nextPageToken;
       
       // Dynamic Adaptive Polling: Scale interval based on live chat activity to save 50-70% quota
@@ -342,14 +360,14 @@ class BotEngine extends EventEmitter {
           }
         }
       } else {
-        // Chat is quiet, smoothly increase interval up to 8s to conserve quota
+        // Chat is quiet, smoothly increase interval up to 15s to conserve quota
         this.emptyPollCount = (this.emptyPollCount || 0) + 1;
         if (this.emptyPollCount >= 8) {
-          pollingInterval = 8000;
+          pollingInterval = 15000;
         } else if (this.emptyPollCount >= 4) {
-          pollingInterval = 6000;
+          pollingInterval = 10000;
         } else if (this.emptyPollCount >= 2) {
-          pollingInterval = 4500;
+          pollingInterval = 6000;
         }
       }
 
@@ -358,7 +376,10 @@ class BotEngine extends EventEmitter {
         this.pollTimeout = setTimeout(() => this.pollLoop(), pollingInterval);
       }
     } catch (err) {
-      const isQuota = err.message?.includes('quota') || err.code === 403;
+      const errReasons = Array.isArray(err.errors) ? err.errors.map(e => String(e.reason || '').toLowerCase()) : [];
+      const isQuota =
+        String(err.message || '').toLowerCase().includes('quota') ||
+        errReasons.some(r => r.includes('quota') || r.includes('dailylimitexceeded'));
       if (isQuota) {
         db.setQuotaExceeded(true);
         // Sleep for 5 minutes during quota exhaustion before retrying

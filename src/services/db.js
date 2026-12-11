@@ -586,37 +586,48 @@ class Database {
     return this.getQuotaInfo();
   }
 
-  getQuotaInfo() {
-    const today = new Date().toISOString().split('T')[0];
-    const now = new Date();
-    
-    // Check if daily quota tracker needs reset (either new calendar date or passed 12:30 PM IST / 07:00 UTC reset time)
-    const needsNewDay = !this.data.quotaTracker || this.data.quotaTracker.date !== today;
+  getPacificDateString(date = new Date()) {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Los_Angeles',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    }).format(date);
+  }
 
-    // Check if lastExceededTime was before the most recent Google Cloud reset (07:00 UTC / 12:30 PM IST)
-    let passedDailyResetSinceExceeded = false;
-    if (this.data.quotaTracker && this.data.quotaTracker.isExceeded && this.data.quotaTracker.lastExceededTime) {
-      const lastExceeded = new Date(this.data.quotaTracker.lastExceededTime);
-      const todayResetTime = new Date();
-      todayResetTime.setUTCHours(7, 0, 0, 0); // Midnight PDT (07:00 UTC)
-      if (now >= todayResetTime && lastExceeded < todayResetTime) {
-        passedDailyResetSinceExceeded = true;
-      }
-    }
-    
-    if (needsNewDay || passedDailyResetSinceExceeded) {
+  getNextPacificMidnight(now = new Date()) {
+    // Google Cloud YouTube Data API v3 resets at 00:00 America/Los_Angeles (PST/PDT)
+    const ptNowStr = now.toLocaleString('en-US', { timeZone: 'America/Los_Angeles' });
+    const ptNow = new Date(ptNowStr);
+    const ptMidnight = new Date(ptNow);
+    ptMidnight.setHours(24, 0, 0, 0);
+    const msToReset = Math.max(0, ptMidnight.getTime() - ptNow.getTime());
+    return new Date(now.getTime() + msToReset);
+  }
+
+  getQuotaInfo() {
+    const now = new Date();
+    const todayPT = this.getPacificDateString(now);
+
+    // Reset tracker only when Pacific Time (Google Cloud reset timezone) rolls to a new day
+    const needsNewDay = !this.data.quotaTracker || this.data.quotaTracker.date !== todayPT;
+
+    if (needsNewDay) {
       this.data.quotaTracker = {
-        date: today,
+        date: todayPT,
         unitsUsed: 0,
         dailyLimit: 10000,
         isExceeded: false,
         lastExceededTime: null,
-        lastResetTime: new Date().toISOString(),
+        lastResetTime: now.toISOString(),
         apiCalls: {
           chatList: 0,
           chatSend: 0,
           broadcastList: 0,
-          subscribersSync: 0
+          subscribersSync: 0,
+          'videos.insert': 0,
+          'commentThreads.list': 0,
+          'comments.insert': 0
         }
       };
       this.save();
@@ -625,12 +636,7 @@ class Database {
     const q = this.data.quotaTracker;
     const pct = Math.min(100, Math.round((q.unitsUsed / q.dailyLimit) * 100));
 
-    // Calculate next daily quota reset (12:00 AM PST / 12:30 PM IST / 07:00 UTC)
-    const nextReset = new Date();
-    nextReset.setUTCHours(7, 0, 0, 0);
-    if (now >= nextReset) {
-      nextReset.setUTCDate(nextReset.getUTCDate() + 1);
-    }
+    const nextReset = this.getNextPacificMidnight(now);
     const msToReset = Math.max(0, nextReset.getTime() - now.getTime());
     const resetHours = Math.floor(msToReset / 3600000);
     const resetMins = Math.floor((msToReset % 3600000) / 60000);
@@ -640,19 +646,17 @@ class Database {
       percentage: q.isExceeded ? 100 : pct,
       remaining: q.isExceeded ? 0 : Math.max(0, q.dailyLimit - q.unitsUsed),
       resetIn: `${resetHours}h ${resetMins}m`,
-      nextResetISO: nextReset.toISOString()
+      nextResetISO: nextReset.toISOString(),
+      source: 'local_estimated_pt'
     };
   }
 
   recordQuotaUsage(units = 1, apiType = 'chatList') {
-    const info = this.getQuotaInfo();
+    this.getQuotaInfo();
     this.data.quotaTracker.unitsUsed = (this.data.quotaTracker.unitsUsed || 0) + units;
-    if (this.data.quotaTracker.unitsUsed >= (this.data.quotaTracker.dailyLimit || 10000)) {
-      this.data.quotaTracker.isExceeded = true;
-      this.data.quotaTracker.lastExceededTime = new Date().toISOString();
-    }
-    if (this.data.quotaTracker.apiCalls && this.data.quotaTracker.apiCalls[apiType] !== undefined) {
-      this.data.quotaTracker.apiCalls[apiType] += 1;
+    // Do NOT set isExceeded from local estimates — only real Google API quotaExceeded errors should block calls
+    if (this.data.quotaTracker.apiCalls) {
+      this.data.quotaTracker.apiCalls[apiType] = (this.data.quotaTracker.apiCalls[apiType] || 0) + 1;
     }
     this.save();
     this.notifyQuotaChange();

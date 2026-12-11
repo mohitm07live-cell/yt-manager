@@ -148,7 +148,10 @@ class YouTubeService {
   }
 
   handleApiError(err, context = 'API Call') {
-    const isQuota = err.message?.includes('quota') || err.code === 403;
+    const errReasons = Array.isArray(err.errors) ? err.errors.map(e => String(e.reason || '').toLowerCase()) : [];
+    const isQuota =
+      String(err.message || '').toLowerCase().includes('quota') ||
+      errReasons.some(r => r.includes('quota') || r.includes('dailylimitexceeded'));
     if (isQuota) {
       db.setQuotaExceeded(true);
       // Debounced single error log to avoid filling memory/logs
@@ -370,8 +373,8 @@ class YouTubeService {
     }
 
     try {
-      db.recordQuotaUsage(1, 'chatList');
       const res = await youtube.liveChatMessages.list(params);
+      db.recordQuotaUsage(5, 'chatList');
       return {
         items: res.data.items || [],
         nextPageToken: res.data.nextPageToken,
@@ -396,7 +399,6 @@ class YouTubeService {
 
     const youtube = this.getYoutubeClient(authClient);
     try {
-      db.recordQuotaUsage(1, 'chatSend');
       const res = await youtube.liveChatMessages.insert({
         part: ['snippet'],
         requestBody: {
@@ -409,6 +411,7 @@ class YouTubeService {
           }
         }
       });
+      db.recordQuotaUsage(50, 'chatSend');
       return res.data;
     } catch (err) {
       this.handleApiError(err, 'Send Chat Message');
@@ -425,10 +428,10 @@ class YouTubeService {
 
     const youtube = this.getYoutubeClient(authClient);
     try {
-      db.recordQuotaUsage(1, 'chatSend');
       await youtube.liveChatMessages.delete({
         id: messageId
       });
+      db.recordQuotaUsage(50, 'chatSend');
       return true;
     } catch (err) {
       this.handleApiError(err, 'Delete Chat Message');
@@ -445,7 +448,7 @@ class YouTubeService {
 
     const youtube = this.getYoutubeClient(authClient);
     try {
-      db.recordQuotaUsage(1, 'chatSend');
+      db.recordQuotaUsage(50, 'chatSend');
       const requestBody = {
         snippet: {
           liveChatId: liveChatId,
@@ -653,7 +656,6 @@ class YouTubeService {
 
     const youtube = this.getYoutubeClient(authClient);
     try {
-      db.recordQuotaUsage(50, 'comments.insert');
       const res = await youtube.comments.insert({
         part: ['snippet'],
         requestBody: {
@@ -663,6 +665,7 @@ class YouTubeService {
           }
         }
       });
+      db.recordQuotaUsage(50, 'comments.insert');
       return res.data;
     } catch (err) {
       this.handleApiError(err, `Reply to Comment ${parentId}`);
